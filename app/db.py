@@ -21,11 +21,37 @@ SCHEMA_UPGRADES = [
         fallback_categories TEXT[] DEFAULT '{}'      -- categories that fell back to headlines
     )
     """,
+    """ 
+    CREATE TABLE IF NOT EXISTS subscribers (
+        id                   BIGSERIAL PRIMARY KEY,
+        email                TEXT        NOT NULL UNIQUE CHECK (email = lower(email)),
+        brief_lang           TEXT        NOT NULL CHECK (brief_lang IN ('en', 'ar')),
+        status               TEXT        NOT NULL DEFAULT 'pending'
+                             CHECK (status IN ('pending', 'active', 'unsubscribed')),
+        created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+        confirm_token_hash   TEXT,                -- only the hash: a leaked table can't confirm anyone
+        confirm_expires_at   TIMESTAMPTZ,
+        confirmation_sent_at TIMESTAMPTZ,         -- NULL while pending: the sweep must resend
+        confirmed_at         TIMESTAMPTZ,
+        unsubscribed_at      TIMESTAMPTZ
+    )
+    """,
     "CREATE INDEX IF NOT EXISTS idx_digests_created ON digests (created_at DESC)",
     # URLs can exceed the btree entry limit (~2.7 KB; Google News links reach 3+ KB), so uniqueness
     # is enforced on the md5 of the URL. The index must exist before the old constraint is dropped
     "CREATE UNIQUE INDEX IF NOT EXISTS articles_url_md5_key ON articles (md5(url))",
     "ALTER TABLE articles DROP CONSTRAINT IF EXISTS articles_url_key",
+    "CREATE INDEX IF NOT EXISTS idx_subscribers_token ON subscribers (confirm_token_hash)",
+    """
+    CREATE TABLE IF NOT EXISTS signup_attempts (
+        id         BIGSERIAL PRIMARY KEY,
+        ip_hash    TEXT        NOT NULL,
+        email_hash TEXT        NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_attempts_ip ON signup_attempts (ip_hash, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_attempts_email ON signup_attempts (email_hash, created_at)",
 ]
 
 
@@ -185,3 +211,112 @@ def finish_run(conn: psycopg.Connection, run_id: int, new: int, sent: int, error
         "UPDATE runs SET finished_at = now(), new_articles = %s, sent_articles = %s, errors = %s WHERE id = %s",
         (new, sent, "\n".join(errors) or None, run_id),
     )
+
+def upsert_pending_subscriber(conn: psycopg.Connection, email: str, brief_lang: str,
+                              token_hash: str, ttl_hours: int = 48) -> int | None:
+    """New, pending or unsubscribed address: (re)start verification and return the id.
+    Already active: change nothing and return None. Safe to retry: one row per email"""
+    row = conn.execute(
+        """
+        INSERT INTO subscribers (email, brief_lang, confirm_token_hash, confirm_expires_at)
+        VALUES (%s, %s, %s, now() + make_interval(hours => %s))
+        ON CONFLICT (email) DO UPDATE SET
+            brief_lang = EXCLUDED.brief_lang,
+            status = 'pending',
+            created_at = now(),
+            confirm_token_hash = EXCLUDED.confirm_token_hash,
+            confirm_expires_at = EXCLUDED.confirm_expires_at,
+            confirmation_sent_at = NULL,
+            confirmed_at = NULL,
+            unsubscribed_at = NULL
+        WHERE subscribers.status <> 'active'
+        RETURNING id
+        """,
+        (email, brief_lang, token_hash, ttl_hours),
+    ).fetchone()
+    return row["id"] if row else None
+
+def unsubscribe(conn: psycopg.Connection, subscriber_id: int) -> bool:
+    """Repeating it is fine. False only if the subscriber doesn't exist"""
+    row = conn.execute(
+        """
+        UPDATE subscribers
+        SET status = 'unsubscribed', unsubscribed_at = COALESCE(unsubscribed_at, now()),
+            confirm_token_hash = NULL, confirm_expires_at = NULL
+        WHERE id = %s
+        RETURNING id
+        """,
+        (subscriber_id,),
+    ).fetchone()
+    return row is not None
+
+def mark_confirmation_sent(conn: psycopg.Connection, subscriber_id: int, token_hash: str) -> None:
+    """Matches the hash too: a slow, older send must not mark a newer token as sent"""
+    conn.execute(
+        "UPDATE subscribers SET confirmation_sent_at = now() WHERE id = %s AND confirm_token_hash = %s",
+        (subscriber_id, token_hash),
+    )
+
+def confirm_subscriber(conn: psycopg.Connection, token_hash: str) -> bool:
+    """One UPDATE does check and change together, so a token works only once"""
+    row = conn.execute(
+        """
+        UPDATE subscribers
+        SET status = 'active', confirmed_at = now(), confirm_token_hash = NULL, confirm_expires_at = NULL
+        WHERE confirm_token_hash = %s AND status = 'pending' AND confirm_expires_at > now()
+        RETURNING id
+        """,
+        (token_hash,),
+    ).fetchone()
+    return row is not None
+
+def fetch_unsent_confirmations(conn: psycopg.Connection, min_age_minutes: int = 5) -> list[dict]:
+    """Pending signups whose email never went out. The age gap skips sends still in progress"""
+    return conn.execute(
+        """
+        SELECT id, email, brief_lang FROM subscribers
+        WHERE status = 'pending' AND confirmation_sent_at IS NULL
+          AND created_at < now() - make_interval(mins => %s)
+        ORDER BY created_at
+        """,
+        (min_age_minutes,),
+    ).fetchall()
+
+def set_confirm_token(conn: psycopg.Connection, subscriber_id: int, token_hash: str,
+                      ttl_hours: int = 48) -> None:
+    """For resends: the raw token isn't stored, so a resend needs a new one"""
+    conn.execute(
+        """
+        UPDATE subscribers
+        SET confirm_token_hash = %s, confirm_expires_at = now() + make_interval(hours => %s)
+        WHERE id = %s AND status = 'pending'
+        """,
+        (token_hash, ttl_hours, subscriber_id),
+    )
+
+def delete_stale_pending(conn: psycopg.Connection, days: int = 7) -> int:
+    return conn.execute(
+        "DELETE FROM subscribers WHERE status = 'pending' AND created_at < now() - make_interval(days => %s)",
+        (days,),
+    ).rowcount
+
+def record_attempt(conn: psycopg.Connection, ip_hash: str, email_hash: str) -> dict:
+    """Records the attempt, THEN counts (itself included). Counting first would let simultaneous
+    requests all see room under the limit. Rejected attempts count too"""
+    conn.execute("INSERT INTO signup_attempts (ip_hash, email_hash) VALUES (%s, %s)", (ip_hash, email_hash))
+    return conn.execute(
+        """
+        SELECT
+            count(*) FILTER (WHERE ip_hash = %(ip)s AND created_at > now() - interval '1 hour') AS ip_hour,
+            count(*) FILTER (WHERE email_hash = %(email)s AND created_at > now() - interval '1 hour') AS email_hour,
+            count(*) FILTER (WHERE email_hash = %(email)s) AS email_day
+        FROM signup_attempts
+        WHERE created_at > now() - interval '1 day' AND (ip_hash = %(ip)s OR email_hash = %(email)s)
+        """,
+        {"ip": ip_hash, "email": email_hash},
+    ).fetchone()
+
+def delete_old_attempts(conn: psycopg.Connection, days: int = 2) -> int:
+    return conn.execute(
+        "DELETE FROM signup_attempts WHERE created_at < now() - make_interval(days => %s)", (days,),
+    ).rowcount

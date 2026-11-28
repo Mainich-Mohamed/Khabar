@@ -38,7 +38,7 @@ def schema_conn():
 @pytest.fixture
 def conn(schema_conn):
     """Empty tables for every test: autocommit is on, so a rollback can't undo writes"""
-    schema_conn.execute("TRUNCATE articles, runs, digests RESTART IDENTITY")
+    schema_conn.execute("TRUNCATE articles, runs, digests, subscribers, signup_attempts RESTART IDENTITY")
     return schema_conn
 
 # --------------------------------------------------------------------------- helpers
@@ -278,3 +278,44 @@ def test_ensure_schema_is_idempotent(conn):
     row = conn.execute("SELECT lead, lead_status FROM articles WHERE id = %s", (article_id,)).fetchone()
     assert row == {"lead": "Lead text", "lead_status": "ok"}     # upgrade didn't wipe existing data
     assert db.save_digest(conn, "summary", "Subject", {"stories": []}, None, 0, 0, []) == 1   # digests usable
+
+# --------------------------------------------------------------------------- subscribers
+def test_signup_retry_keeps_one_row_and_replaces_the_token(conn):
+    first = db.upsert_pending_subscriber(conn, "a@test.com", "en", "h1")
+    assert db.upsert_pending_subscriber(conn, "a@test.com", "en", "h2") == first
+    assert db.confirm_subscriber(conn, "h1") is False
+    assert db.confirm_subscriber(conn, "h2") is True
+
+
+def test_token_works_once_and_active_is_left_alone(conn):
+    db.upsert_pending_subscriber(conn, "a@test.com", "en", "h1")
+    assert db.confirm_subscriber(conn, "h1") is True
+    assert db.confirm_subscriber(conn, "h1") is False
+    assert db.upsert_pending_subscriber(conn, "a@test.com", "ar", "h2") is None
+
+
+def test_expired_token_is_refused(conn):
+    db.upsert_pending_subscriber(conn, "a@test.com", "en", "h1", ttl_hours=-1)
+    assert db.confirm_subscriber(conn, "h1") is False
+
+
+def test_unsubscribe_then_resubscribe_needs_confirmation_again(conn):
+    sid = db.upsert_pending_subscriber(conn, "a@test.com", "en", "h1")
+    assert db.unsubscribe(conn, sid) is True
+    assert db.unsubscribe(conn, sid) is True
+    assert db.confirm_subscriber(conn, "h1") is False          # old link can't undo an unsubscribe
+    assert db.upsert_pending_subscriber(conn, "a@test.com", "en", "h2") == sid
+    assert db.confirm_subscriber(conn, "h2") is True
+
+
+def test_unsent_confirmations_listed_until_marked(conn):
+    sid = db.upsert_pending_subscriber(conn, "a@test.com", "en", "h1")
+    assert [r["id"] for r in db.fetch_unsent_confirmations(conn, min_age_minutes=0)] == [sid]
+    db.mark_confirmation_sent(conn, sid, "h1")
+    assert db.fetch_unsent_confirmations(conn, min_age_minutes=0) == []
+
+
+def test_record_attempt_counts_per_ip_and_per_email(conn):
+    db.record_attempt(conn, "ip1", "e1")
+    db.record_attempt(conn, "ip1", "e2")
+    assert db.record_attempt(conn, "ip2", "e1") == {"ip_hour": 1, "email_hour": 2, "email_day": 2}
