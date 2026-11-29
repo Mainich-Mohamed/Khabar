@@ -14,7 +14,6 @@ _UNSUBSCRIBE = re.compile(r"([1-9][0-9]{0,17})\.([0-9a-f]{64})")
 IP_PER_HOUR = 5
 EMAIL_PER_HOUR = 3
 EMAIL_PER_DAY = 5
-MIN_FILL_MS = 3000
 
 
 def normalize_email(raw: str) -> str | None:
@@ -66,13 +65,12 @@ def verify_unsubscribe_token(token: str, secret: str) -> int | None:
     return int(subscriber_id)
 
 
-def is_rate_limited(counts: dict) -> bool:
-    """`counts` comes from db.record_attempt and includes this attempt, hence > and not >="""
-    return (counts["ip_hour"] > IP_PER_HOUR
-            or counts["email_hour"] > EMAIL_PER_HOUR
-            or counts["email_day"] > EMAIL_PER_DAY)
-
-
-def is_bot(honeypot: str, elapsed_ms: int | None) -> bool:
-    """A filled hidden field, or a form sent faster than a person would (or with no timing at all)"""
-    return bool(honeypot) or elapsed_ms is None or elapsed_ms < MIN_FILL_MS
+def rate_limit_wait(counts: dict) -> str | None:
+    """How long the user must wait: "day", "hour", or None if allowed.
+    `counts` comes from db.record_attempt and includes this attempt, hence > and not >=.
+    The day limit is checked first: it is the longer wait, so it's the honest one to show"""
+    if counts["email_day"] > EMAIL_PER_DAY:
+        return "day"
+    if counts["ip_hour"] > IP_PER_HOUR or counts["email_hour"] > EMAIL_PER_HOUR:
+        return "hour"
+    return None

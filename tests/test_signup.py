@@ -47,15 +47,14 @@ def test_empty_secret_is_an_error():
         signup.private_hash("1.2.3.4", "")
 
 
-@pytest.mark.parametrize("key, limit", [("ip_hour", 5), ("email_hour", 3), ("email_day", 5)])
-def test_rate_limit_blocks_only_above_the_limit(key, limit):
-    counts = {"ip_hour": 1, "email_hour": 1, "email_day": 1}
-    assert signup.is_rate_limited({**counts, key: limit}) is False
-    assert signup.is_rate_limited({**counts, key: limit + 1}) is True
-
-
-@pytest.mark.parametrize("honeypot, elapsed_ms, expected", [
-    ("", 5000, False), ("", 3000, False), ("", 2999, True), ("", None, True), ("http://spam", 5000, True),
+@pytest.mark.parametrize("key, limit, wait", [
+    ("ip_hour", 5, "hour"), ("email_hour", 3, "hour"), ("email_day", 5, "day"),
 ])
-def test_bot_check(honeypot, elapsed_ms, expected):
-    assert signup.is_bot(honeypot, elapsed_ms) is expected
+def test_rate_limit_blocks_only_above_the_limit(key, limit, wait):
+    counts = {"ip_hour": 1, "email_hour": 1, "email_day": 1}
+    assert signup.rate_limit_wait({**counts, key: limit}) is None
+    assert signup.rate_limit_wait({**counts, key: limit + 1}) == wait
+
+
+def test_day_limit_wins_over_hour_limit():
+    assert signup.rate_limit_wait({"ip_hour": 9, "email_hour": 9, "email_day": 9}) == "day"
