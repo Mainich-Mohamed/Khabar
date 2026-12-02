@@ -198,3 +198,18 @@ def test_signup_mailer_uses_gmail_api_only_when_a_refresh_token_is_set():
 def test_pages_show_the_nuqta_mark(client):
     res = client.get("/confirm?token=abc")
     assert api.NUQTA_MARK in res.text
+
+
+def test_client_ip_is_the_last_forwarded_entry_not_the_fakeable_first(client, fake_db, monkeypatch):
+    seen = []
+    monkeypatch.setattr(api.db, "record_attempt",
+                        lambda conn, ip_hash, email_hash: seen.append(ip_hash) or OK_COUNTS)
+    headers = {"X-Forwarded-For": "203.0.113.77, 198.51.100.9"}
+    client.post("/signup", json={"email": "a@x.com", "brief_lang": "en", "hp": ""}, headers=headers)
+    assert seen == [signup.private_hash("198.51.100.9", SECRET)]
+
+
+def test_client_ip_falls_back_to_the_connection_without_the_header():
+    from starlette.requests import Request
+    req = Request({"type": "http", "headers": [], "client": ("10.0.0.5", 1234)})
+    assert api.client_ip(req) == "10.0.0.5"

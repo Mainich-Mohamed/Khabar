@@ -90,6 +90,16 @@ NUQTA_MARK = (
 )
 
 
+def client_ip(request: Request) -> str:
+    """Render's proxy adds the real address as the LAST X-Forwarded-For entry. Earlier entries
+    come from the client and can be faked, which would dodge the per-IP rate limit"""
+    forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
+    last = forwarded.split(",")[-1].strip()
+    if last:
+        return last
+    return request.client.host if request.client else "unknown"
+
+
 def _lang(raw: str | None) -> str:
     return raw if raw in PAGES else "en"
 
@@ -158,7 +168,7 @@ def create_app(s: Settings, a: ApiSettings, mailer: Mailer | None = None, connec
         email = signup.normalize_email(body.email)
         if email is None:
             return _error(400, "invalid")
-        ip = request.client.host if request.client else "unknown"
+        ip = client_ip(request)
         try:
             with connect(s.database_url) as conn:
                 counts = db.record_attempt(conn, signup.private_hash(ip, a.hmac_secret),
