@@ -64,6 +64,39 @@ export const strings = {
     },
     footer: {
       source: 'Source code on GitHub',
+      privacy: 'Privacy',
+    },
+    privacy: {
+      back: 'Back to Khabar',
+      title: 'Privacy',
+      updated: 'Last updated: 2 December 2026',
+      intro: 'Khabar collects as little as it can. Here is exactly what we keep, and why.',
+      sections: [
+        {
+          title: 'What we keep',
+          body: 'Your email address, the brief language you chose, and the dates you signed up, confirmed and unsubscribed. To block abuse, each signup attempt also leaves a scrambled fingerprint of your IP address and email, which cannot be turned back into either.',
+        },
+        {
+          title: 'Why',
+          body: 'To send you the briefs you asked for, and to stop bots and repeated signups. Nothing else: no ads, and no profiling.',
+        },
+        {
+          title: 'Who handles it',
+          body: "We don't sell or share your data. A few services do the work for us: Neon stores the database, Render runs the signup service, Cloudflare serves this site, and Gmail sends the emails.",
+        },
+        {
+          title: 'How long',
+          body: 'Signups that are never confirmed are deleted after 7 days, and the signup fingerprints after 2 days. If you unsubscribe, the emails stop at once. We keep your address marked as unsubscribed so it is never emailed again by mistake.',
+        },
+        {
+          title: 'On this site',
+          body: 'No cookies, no analytics, no trackers. Your browser only remembers the language you picked.',
+        },
+        {
+          title: 'Your choices',
+          body: 'Every brief has an unsubscribe link. To see, correct or delete your data, reply to any email from Khabar.',
+        },
+      ],
     },
     form: {
       emailLabel: 'Your email',
@@ -154,6 +187,39 @@ export const strings = {
     },
     footer: {
       source: 'الشيفرة المصدرية على GitHub',
+      privacy: 'الخصوصية',
+    },
+    privacy: {
+      back: 'العودة إلى الصفحة الرئيسية',
+      title: 'الخصوصية',
+      updated: 'آخر تحديث: 2 ديسمبر 2026',
+      intro: 'لا نجمع إلا أقل القليل. إليك ما نحتفظ به بالضبط، ولماذا نحتاج إليه.',
+      sections: [
+        {
+          title: 'ما نحتفظ به',
+          body: 'بريدك الإلكتروني، ولغة الملخص التي اخترتها، وتواريخ اشتراكك وتأكيده وإلغائه. ولنحمي الاشتراك من العبث، نحفظ مع كل محاولة اشتراك بصمةً لعنوان IP ولبريدك، لا يمكن أن نستخرج منها أيًّا منهما.',
+        },
+        {
+          title: 'لماذا',
+          body: 'لنرسل إليك الملخصات التي طلبتها، ولنصدّ البرامج الآلية والاشتراكات المتكررة. لا نستعملها في إعلانات، ولا نحلّل بها اهتماماتك.',
+        },
+        {
+          title: 'من يطّلع عليها',
+          body: 'لا نبيع بياناتك ولا نشاركها. ونعتمد على بضع خدمات: Neon لقاعدة البيانات، وRender لخدمة الاشتراك، وCloudflare لهذا الموقع، وGmail لإرسال الرسائل.',
+        },
+        {
+          title: 'إلى متى نحتفظ بها',
+          body: 'نحذف الاشتراكات غير المؤكدة بعد 7 أيام، وبصمات محاولات الاشتراك بعد يومين. وإذا ألغيت اشتراكك، تتوقف الرسائل فورًا، ونُبقي بريدك في قائمة الملغين حتى لا تصلك رسائلنا مرة أخرى بالخطأ.',
+        },
+        {
+          title: 'في هذا الموقع',
+          body: 'لا كوكيز، ولا أدوات إحصاء أو تتبّع. كل ما يحفظه متصفحك هو اللغة التي اخترتها.',
+        },
+        {
+          title: 'خياراتك',
+          body: 'في كل ملخص رابط لإلغاء الاشتراك. وإذا أردت الاطلاع على بياناتك أو تصحيحها أو حذفها، فردّ على أي رسالة منا.',
+        },
+      ],
     },
     form: {
       emailLabel: 'بريدك الإلكتروني',

@@ -18,6 +18,13 @@ export function Footer() {
         </div>
         <div className="flex items-center gap-6">
           <a
+            href="/privacy"
+            className="rounded-sm underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2
+              focus-visible:outline-offset-4 focus-visible:outline-brand"
+          >
+            {t.footer.privacy}
+          </a>
+          <a
             href={REPO_URL}
             className="rounded-sm underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2
               focus-visible:outline-offset-4 focus-visible:outline-brand"
