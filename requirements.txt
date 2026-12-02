@@ -6,3 +6,5 @@ python-dotenv==1.0.1
 tzdata==2026.5
 trafilatura>=1.12
 APScheduler>=3.10,<4
+fastapi==0.165.0
+uvicorn==0.55.0

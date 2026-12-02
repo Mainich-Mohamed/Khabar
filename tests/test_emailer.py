@@ -13,6 +13,7 @@ class FakeSMTP:
 
     def __init__(self, host, port, timeout):
         self.host, self.port, self.sent, self.tls, self.login_args = host, port, [], False, None
+        self.timeout = timeout
         FakeSMTP.instances.append(self)
 
     def __enter__(self):
@@ -94,3 +95,20 @@ def test_auth_error_is_not_retried():
     with pytest.raises(RuntimeError, match="App Password"):
         make().send("s", "h", "t")
     assert len(FakeSMTP.instances) == 1
+
+
+def test_mailer_needs_no_email_to():
+    emailer.Mailer("h", 587, "u", "pw")          # the signup service has no EMAIL_TO
+
+
+def test_send_one_makes_one_short_attempt():
+    FakeSMTP.fail_times = 1
+    with pytest.raises(OSError):
+        emailer.Mailer("smtp.test", 587, "me@test", "pw").send_one("x@test", "s", "h", "t")
+    assert len(FakeSMTP.instances) == 1 and FakeSMTP.instances[0].timeout == 10
+
+
+def test_send_one_addresses_only_the_recipient():
+    emailer.Mailer("smtp.test", 587, "me@test", "pw").send_one("x@test", "s", "<p>h</p>", "t")
+    [smtp] = FakeSMTP.instances
+    assert smtp.to_addrs == ["x@test"] and smtp.sent[0]["To"] == "x@test"

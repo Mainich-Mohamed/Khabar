@@ -12,17 +12,21 @@
   run-headlines   Step 1 behaviour: email raw headlines, no LLM
   scheduler       stay running and send the digest at DIGEST_HOURS
   llm-test        one tiny Gemini request: is the key/model right?
+  sweep           resend missed signup confirmations, delete expired signups (run hourly)
 """
 import argparse
 import logging
+import os
 import sys
 
 from app import db
 from app.config import get_settings, load_sources
 from app.digest import build_headlines
+from app.emailer import Mailer
 from app.ingest import fetch_feed, ingest_all, make_client
 from app.llm import LLMError, make_summarizer
 from app.pipeline import make_emailer, run_digest, run_update, run_weekly
+from app.signup_sweep import run_sweep
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)          # one line per request is too noisy
@@ -149,6 +153,21 @@ def cmd_llm_test(s) -> int:
     return 0
 
 
+def cmd_sweep(s) -> int:
+    # Required here, no localhost default: a wrong value would email links that lead nowhere
+    public_api_url = (os.environ.get("PUBLIC_API_URL") or "").strip().rstrip("/")
+    if not public_api_url:
+        print("PUBLIC_API_URL is not set: confirmation links would lead nowhere. Nothing done.")
+        return 1
+    mailer = Mailer(s.smtp_host, s.smtp_port, s.smtp_user, s.smtp_password)
+    with db.connect(s.database_url) as conn:
+        db.ensure_schema(conn)
+        r = run_sweep(conn, mailer, public_api_url)
+    print(f"Resent {r.resent} confirmation(s), {r.failed} failed. "
+          f"Deleted {r.deleted_pending} expired signup(s) and {r.deleted_attempts} old attempt(s).")
+    return 1 if r.failed else 0
+
+
 def main() -> int:
     commands = {
         "check-feeds": cmd_check_feeds,
@@ -162,6 +181,7 @@ def main() -> int:
         "preview-weekly": cmd_preview_weekly,
         "run-headlines": cmd_run_headlines,
         "llm-test": cmd_llm_test,
+        "sweep": cmd_sweep,
     }
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=[*commands, "scheduler"])

@@ -118,3 +118,23 @@ def load_sources(path: str) -> SourcesConfig:
     if stray:
         raise ValueError(f"sources.yaml describes undeclared categories: {stray}")
     return SourcesConfig(categories=categories, sources=sources, descriptions=descriptions)
+
+@dataclass(frozen=True)
+class ApiSettings:
+    """Only the signup API reads these, so the digest runs don't need them"""
+    hmac_secret: str       # signs unsubscribe links and hashes IPs/emails: changing it breaks old links
+    public_api_url: str    # where the links in signup emails point, no trailing slash
+    site_origin: str       # the only website allowed to call /signup from a browser
+
+
+def get_api_settings() -> ApiSettings:
+    env = lambda k, d="": (os.environ.get(k) or "").strip() or d
+    s = ApiSettings(
+        hmac_secret=env("HMAC_SECRET"),
+        public_api_url=env("PUBLIC_API_URL", "http://localhost:8000").rstrip("/"),
+        site_origin=env("SITE_ORIGIN", "http://localhost:5173").rstrip("/"),
+    )
+    if len(s.hmac_secret) < 32:
+        raise RuntimeError("HMAC_SECRET must be at least 32 characters. Generate one with: "
+                           "python -c \"import secrets; print(secrets.token_urlsafe(48))\"")
+    return s
