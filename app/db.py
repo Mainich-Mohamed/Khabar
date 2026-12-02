@@ -320,3 +320,7 @@ def delete_old_attempts(conn: psycopg.Connection, days: int = 2) -> int:
     return conn.execute(
         "DELETE FROM signup_attempts WHERE created_at < now() - make_interval(days => %s)", (days,),
     ).rowcount
+
+def find_subscriber_id(conn: psycopg.Connection, email: str) -> int | None:
+    row = conn.execute("SELECT id FROM subscribers WHERE email = %s", (email,)).fetchone()
+    return row["id"] if row else None
