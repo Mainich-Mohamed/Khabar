@@ -169,6 +169,12 @@ def create_app(s: Settings, a: ApiSettings, mailer: Mailer | None = None, connec
         if email is None:
             return _error(400, "invalid")
         ip = client_ip(request)
+        log.info("IP debug: xff=%r cf=%r true=%r real=%r client=%r",
+                 request.headers.getlist("x-forwarded-for"),
+                 request.headers.get("cf-connecting-ip"),
+                 request.headers.get("true-client-ip"),
+                 request.headers.get("x-real-ip"),
+                 request.client.host if request.client else None)
         try:
             with connect(s.database_url) as conn:
                 counts = db.record_attempt(conn, signup.private_hash(ip, a.hmac_secret),
