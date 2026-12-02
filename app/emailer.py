@@ -1,8 +1,11 @@
+import base64
 import logging
 import smtplib
 import time
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
+
+import httpx
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +60,52 @@ class Mailer:
         """One attempt with a short timeout: a browser is waiting for the answer.
         A failed send is retried later by the sweep, not here"""
         self._deliver(self._message(subject, html, text, to_header=to), [to], attempts=1, timeout=timeout)
+
+
+class GmailApiMailer(Mailer):
+    """Sends through the Gmail API over HTTPS: Render's free plan blocks the SMTP ports.
+    Same account and From address as SMTP; Google needs an OAuth refresh token instead of the password"""
+
+    TOKEN_URL = "https://oauth2.googleapis.com/token"
+    SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+
+    def __init__(self, user: str, client_id: str, client_secret: str, refresh_token: str,
+                 http: httpx.Client | None = None):
+        _require({"SMTP_USER": user, "GMAIL_CLIENT_ID": client_id,
+                  "GMAIL_CLIENT_SECRET": client_secret, "GMAIL_REFRESH_TOKEN": refresh_token})
+        self.user = user        # _message uses it for From; there is no SMTP password here
+        self.client_id, self.client_secret, self.refresh_token = client_id, client_secret, refresh_token
+        self.http = http or httpx.Client(timeout=10)
+        self._token, self._token_expires = None, 0.0
+
+    def _access_token(self) -> str:
+        """Access tokens last about an hour: reuse one until a minute before it expires"""
+        if self._token and time.monotonic() < self._token_expires:
+            return self._token
+        res = self.http.post(self.TOKEN_URL, data={
+            "client_id": self.client_id, "client_secret": self.client_secret,
+            "refresh_token": self.refresh_token, "grant_type": "refresh_token",
+        })
+        if res.status_code in (400, 401):
+            # Usually invalid_grant: the refresh token expired or was revoked (password change,
+            # 7-day limit of apps in Testing). Retrying won't help: a new token is needed
+            log.error("Google refused the Gmail refresh token (HTTP %d): create a new one", res.status_code)
+        res.raise_for_status()
+        body = res.json()
+        self._token = body["access_token"]
+        self._token_expires = time.monotonic() + body.get("expires_in", 3600) - 60
+        return self._token
+
+    def send_one(self, to: str, subject: str, html: str, text: str, timeout: float = 10) -> None:
+        """One attempt, like the SMTP version: the sweep retries failures later"""
+        msg = self._message(subject, html, text, to_header=to)
+        raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+        res = self.http.post(self.SEND_URL, json={"raw": raw}, timeout=timeout,
+                             headers={"Authorization": f"Bearer {self._access_token()}"})
+        if res.status_code == 401:
+            self._token = None      # revoked early: the next send fetches a new one
+        res.raise_for_status()
+        log.info("Email sent to 1 recipient(s): %s", subject)
 
 
 class Emailer(Mailer):

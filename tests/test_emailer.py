@@ -1,9 +1,13 @@
+import base64
+import json
 import smtplib
+from email import message_from_bytes
 
+import httpx
 import pytest
 
 from app import emailer
-from app.emailer import Emailer
+from app.emailer import Emailer, GmailApiMailer
 
 
 class FakeSMTP:
@@ -112,3 +116,72 @@ def test_send_one_addresses_only_the_recipient():
     emailer.Mailer("smtp.test", 587, "me@test", "pw").send_one("x@test", "s", "<p>h</p>", "t")
     [smtp] = FakeSMTP.instances
     assert smtp.to_addrs == ["x@test"] and smtp.sent[0]["To"] == "x@test"
+
+
+class FakeGoogle:
+    """Stands in for Google's token and Gmail endpoints: no network in tests"""
+
+    def __init__(self, token_status=200, send_status=200):
+        self.token_status, self.send_status = token_status, send_status
+        self.token_calls, self.sends = 0, []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url == GmailApiMailer.TOKEN_URL:
+            self.token_calls += 1
+            if self.token_status != 200:
+                return httpx.Response(self.token_status, json={"error": "invalid_grant"})
+            return httpx.Response(200, json={"access_token": f"tok{self.token_calls}", "expires_in": 3599})
+        self.sends.append(request)
+        return httpx.Response(self.send_status, json={"id": "m1"})
+
+
+def gmail(google: FakeGoogle) -> GmailApiMailer:
+    return GmailApiMailer("me@gmail.com", "cid", "csecret", "rtoken",
+                          http=httpx.Client(transport=httpx.MockTransport(google.handler)))
+
+
+def test_gmail_api_sends_the_message_as_base64url_raw():
+    google = FakeGoogle()
+    gmail(google).send_one("to@x.com", "Subject", "<p>hi</p>", "hi")
+
+    req = google.sends[0]
+    assert str(req.url) == GmailApiMailer.SEND_URL
+    assert req.headers["Authorization"] == "Bearer tok1"
+    msg = message_from_bytes(base64.urlsafe_b64decode(json.loads(req.content)["raw"]))
+    assert (msg["To"], msg["From"], msg["Subject"]) == ("to@x.com", "Khabar <me@gmail.com>", "Subject")
+
+
+def test_gmail_api_reuses_the_access_token_until_it_expires(monkeypatch):
+    google = FakeGoogle()
+    m = gmail(google)
+    m.send_one("a@x.com", "S", "<p>h</p>", "h")
+    m.send_one("b@x.com", "S", "<p>h</p>", "h")
+    assert google.token_calls == 1
+
+    monkeypatch.setattr(emailer.time, "monotonic", lambda: 10**9)
+    m.send_one("c@x.com", "S", "<p>h</p>", "h")
+    assert google.token_calls == 2
+
+
+def test_gmail_api_refused_refresh_token_raises_and_logs(caplog):
+    google = FakeGoogle(token_status=400)
+    with pytest.raises(httpx.HTTPStatusError):
+        gmail(google).send_one("a@x.com", "S", "<p>h</p>", "h")
+    assert google.sends == []
+    assert "create a new one" in caplog.text
+    assert "rtoken" not in caplog.text and "a@x.com" not in caplog.text
+
+
+def test_gmail_api_401_on_send_drops_the_cached_token():
+    google = FakeGoogle(send_status=401)
+    m = gmail(google)
+    with pytest.raises(httpx.HTTPStatusError):
+        m.send_one("a@x.com", "S", "<p>h</p>", "h")
+    google.send_status = 200
+    m.send_one("a@x.com", "S", "<p>h</p>", "h")
+    assert google.token_calls == 2
+
+
+def test_gmail_api_needs_all_its_settings():
+    with pytest.raises(RuntimeError, match="GMAIL_REFRESH_TOKEN"):
+        GmailApiMailer("me@gmail.com", "cid", "csecret", "")
