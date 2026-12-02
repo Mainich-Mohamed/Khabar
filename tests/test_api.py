@@ -200,11 +200,12 @@ def test_pages_show_the_nuqta_mark(client):
     assert api.NUQTA_MARK in res.text
 
 
-def test_client_ip_is_the_last_forwarded_entry_not_the_fakeable_first(client, fake_db, monkeypatch):
+def test_client_ip_is_cloudflares_header_not_the_fakeable_forwarded_chain(client, fake_db, monkeypatch):
     seen = []
     monkeypatch.setattr(api.db, "record_attempt",
                         lambda conn, ip_hash, email_hash: seen.append(ip_hash) or OK_COUNTS)
-    headers = {"X-Forwarded-For": "203.0.113.77, 198.51.100.9"}
+    headers = {"X-Forwarded-For": "203.0.113.77, 198.51.100.9, 10.0.0.1",
+               "CF-Connecting-IP": "198.51.100.9"}
     client.post("/signup", json={"email": "a@x.com", "brief_lang": "en", "hp": ""}, headers=headers)
     assert seen == [signup.private_hash("198.51.100.9", SECRET)]
 

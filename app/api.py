@@ -91,12 +91,12 @@ NUQTA_MARK = (
 
 
 def client_ip(request: Request) -> str:
-    """Render's proxy adds the real address as the LAST X-Forwarded-For entry. Earlier entries
-    come from the client and can be faked, which would dodge the per-IP rate limit"""
-    forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
-    last = forwarded.split(",")[-1].strip()
-    if last:
-        return last
+    """Render sits behind Cloudflare, which puts the visitor's address in CF-Connecting-IP.
+    X-Forwarded-For can't be used: its first entry is whatever the client wrote, and its
+    last is a Render-internal proxy that many visitors share"""
+    ip = (request.headers.get("cf-connecting-ip") or "").strip()
+    if ip:
+        return ip
     return request.client.host if request.client else "unknown"
 
 
@@ -169,12 +169,6 @@ def create_app(s: Settings, a: ApiSettings, mailer: Mailer | None = None, connec
         if email is None:
             return _error(400, "invalid")
         ip = client_ip(request)
-        log.info("IP debug: xff=%r cf=%r true=%r real=%r client=%r",
-                 request.headers.getlist("x-forwarded-for"),
-                 request.headers.get("cf-connecting-ip"),
-                 request.headers.get("true-client-ip"),
-                 request.headers.get("x-real-ip"),
-                 request.client.host if request.client else None)
         try:
             with connect(s.database_url) as conn:
                 counts = db.record_attempt(conn, signup.private_hash(ip, a.hmac_secret),
