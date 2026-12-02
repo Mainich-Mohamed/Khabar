@@ -270,16 +270,19 @@ def confirm_subscriber(conn: psycopg.Connection, token_hash: str) -> bool:
     ).fetchone()
     return row is not None
 
-def fetch_unsent_confirmations(conn: psycopg.Connection, min_age_minutes: int = 5) -> list[dict]:
-    """Pending signups whose email never went out. The age gap skips sends still in progress"""
+def fetch_unsent_confirmations(conn: psycopg.Connection, min_age_minutes: int = 5,
+                               max_age_hours: int = 24) -> list[dict]:
+    """Pending signups whose email never went out. The lower age skips sends still in progress;
+    the upper one stops retrying an address that always fails"""
     return conn.execute(
         """
         SELECT id, email, brief_lang FROM subscribers
         WHERE status = 'pending' AND confirmation_sent_at IS NULL
           AND created_at < now() - make_interval(mins => %s)
+          AND created_at > now() - make_interval(hours => %s)
         ORDER BY created_at
         """,
-        (min_age_minutes,),
+        (min_age_minutes, max_age_hours),
     ).fetchall()
 
 def set_confirm_token(conn: psycopg.Connection, subscriber_id: int, token_hash: str,
