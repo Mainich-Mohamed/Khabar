@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from app import db, signup
 from app.config import ApiSettings, Settings, get_api_settings, get_settings
-from app.digest import FONT, GREEN, INK, MUTED, ON_GREEN, PAPER
+from app.digest import AMBER, FONT, GREEN, INK, MUTED, ON_GREEN, PAPER
 from app.emailer import GmailApiMailer, Mailer
 from app.signup_emails import already_subscribed_email, confirmation_email
 
@@ -82,6 +82,14 @@ async def form_fields(request: Request) -> dict[str, str]:
     return {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace")).items()}
 
 
+# The Nuqta mark (site/public/nuqta-mark.svg), inline so the page loads no image
+NUQTA_MARK = (
+    '<svg viewBox="0 0 120 120" width="32" height="32" aria-hidden="true" focusable="false">'
+    f'<path fill="{GREEN}" d="M7 24 A53 33 0 0 0 113 24 L93 24 A33 17 0 0 1 27 24 Z"/>'
+    f'<circle fill="{AMBER}" cx="60" cy="84" r="13"/></svg>'
+)
+
+
 def _lang(raw: str | None) -> str:
     return raw if raw in PAGES else "en"
 
@@ -118,7 +126,8 @@ def create_app(s: Settings, a: ApiSettings, mailer: Mailer | None = None, connec
             f"<title>{escape(c[title])}</title></head>"
             f'<body style="margin:0;background:{PAPER};color:{INK};font-family:{FONT}">'
             '<main style="max-width:480px;margin:0 auto;padding:48px 24px">'
-            '<p dir="ltr" style="font-size:24px;font-weight:700;margin:0 0 32px">khabar</p>'
+            '<p dir="ltr" style="display:flex;align-items:center;gap:8px;font-size:24px;font-weight:700;'
+            f'margin:0 0 32px">{NUQTA_MARK}khabar</p>'
             f'<h1 style="font-size:24px;margin:0 0 12px">{escape(c[title])}</h1>'
             f'<p style="font-size:17px;line-height:1.6;color:{MUTED};margin:0 0 24px">{escape(c[body])}</p>'
             f'{form}<p><a href="{escape(a.site_origin, quote=True)}" style="color:{GREEN}">{escape(c["back"])}</a></p>'

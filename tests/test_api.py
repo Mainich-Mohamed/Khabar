@@ -193,3 +193,8 @@ def test_signup_mailer_uses_gmail_api_only_when_a_refresh_token_is_set():
     assert type(api._signup_mailer(s, API)) is api.Mailer
     with_gmail = ApiSettings(SECRET, "https://api.test", "https://site.test", "cid", "csecret", "rtoken")
     assert type(api._signup_mailer(s, with_gmail)) is api.GmailApiMailer
+
+
+def test_pages_show_the_nuqta_mark(client):
+    res = client.get("/confirm?token=abc")
+    assert api.NUQTA_MARK in res.text
