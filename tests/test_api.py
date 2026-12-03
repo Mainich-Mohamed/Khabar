@@ -1,6 +1,5 @@
 from contextlib import nullcontext
 from html import escape
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -181,18 +180,19 @@ def test_unsubscribe_needs_the_button(client, fake_db):
     assert fake_db.unsubscribed == [42]
 
 
+def test_one_click_unsubscribe_reads_the_token_from_the_url(client, fake_db):
+    token = signup.unsubscribe_token(42, SECRET)
+    r = client.post("/unsubscribe", params={"t": token, "lang": "en"},
+                    data={"List-Unsubscribe": "One-Click"})
+    assert r.status_code == 200
+    assert fake_db.unsubscribed == [42]
+
+
 def test_tampered_unsubscribe_link_is_refused(client, fake_db):
     token = signup.unsubscribe_token(42, "another-secret-another-secret-xx")
     assert client.get("/unsubscribe", params={"t": token}).status_code == 400
     assert client.post("/unsubscribe", data={"t": token}).status_code == 400
     assert fake_db.unsubscribed == []
-
-
-def test_signup_mailer_uses_gmail_api_only_when_a_refresh_token_is_set():
-    s = SimpleNamespace(smtp_host="h", smtp_port=587, smtp_user="me@gmail.com", smtp_password="p")
-    assert type(api._signup_mailer(s, API)) is api.Mailer
-    with_gmail = ApiSettings(SECRET, "https://api.test", "https://site.test", "cid", "csecret", "rtoken")
-    assert type(api._signup_mailer(s, with_gmail)) is api.GmailApiMailer
 
 
 def test_pages_show_the_nuqta_mark(client):

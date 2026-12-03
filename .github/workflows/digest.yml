@@ -32,7 +32,11 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          GMAIL_CLIENT_ID: ${{ secrets.GMAIL_CLIENT_ID }}
+          GMAIL_CLIENT_SECRET: ${{ secrets.GMAIL_CLIENT_SECRET }}
+          GMAIL_REFRESH_TOKEN: ${{ secrets.GMAIL_REFRESH_TOKEN }}
+          HMAC_SECRET: ${{ secrets.HMAC_SECRET }}     # the same value as on Render, or unsubscribe links fail
+          PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           WEEKLY_API_KEY: ${{ secrets.WEEKLY_API_KEY }}
           DIGEST_VOICE: ${{ vars.DIGEST_VOICE }}   # unset = lively; set the repo variable to "plain" to switch back

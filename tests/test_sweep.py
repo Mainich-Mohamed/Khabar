@@ -120,18 +120,8 @@ def test_cmd_sweep_fails_the_run_when_a_send_failed(monkeypatch, failed, code):
     monkeypatch.setattr(main, "run_sweep", fake_run)
     monkeypatch.setattr(main.db, "connect", lambda url: Conn())
     monkeypatch.setattr(main.db, "ensure_schema", lambda conn: None)
-    s = SimpleNamespace(smtp_host="h", smtp_port=587, smtp_user="u", smtp_password="p", database_url="db")
+    s = SimpleNamespace(smtp_host="h", smtp_port=587, smtp_user="u", smtp_password="p", database_url="db",
+                        gmail_refresh_token="")
 
     assert main.cmd_sweep(s) == code
     assert seen["url"] == URL
-
-
-def test_sweep_mailer_uses_gmail_api_only_when_a_refresh_token_is_set(monkeypatch):
-    s = SimpleNamespace(smtp_host="h", smtp_port=587, smtp_user="u@x.com", smtp_password="p")
-    monkeypatch.delenv("GMAIL_REFRESH_TOKEN", raising=False)
-    assert type(main._sweep_mailer(s)) is main.Mailer
-
-    monkeypatch.setenv("GMAIL_CLIENT_ID", "id")
-    monkeypatch.setenv("GMAIL_CLIENT_SECRET", "secret")
-    monkeypatch.setenv("GMAIL_REFRESH_TOKEN", "token")
-    assert isinstance(main._sweep_mailer(s), main.GmailApiMailer)

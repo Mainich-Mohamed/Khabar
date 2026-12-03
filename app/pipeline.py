@@ -1,13 +1,15 @@
 """The digest run: ingest -> select -> extract -> summarize -> email -> store"""
 import logging
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from app import db
-from app.config import Settings, SourcesConfig, load_sources
+from app.config import Settings, SourcesConfig, get_api_settings, load_sources
+from app.delivery import Delivery, send_to_subscribers
 from app.digest import (Digest, Lead, Section, UpdateItem, WeeklySection, build_summary_digest, build_update_digest,
                         build_weekly_digest)
-from app.emailer import Emailer
+from app.emailer import Emailer, make_mailer
 from app.extract import extract_leads
 from app.ingest import ingest_all
 from app.llm import (Curiosity, LLMError, Placement, QuotaExhausted, Story, Summarizer, Usage, fit_week_stories,
@@ -45,6 +47,23 @@ class RunResult:
 
 def make_emailer(s: Settings) -> Emailer:
     return Emailer(s.smtp_host, s.smtp_port, s.smtp_user, s.smtp_password, s.email_to)
+
+
+def make_delivery(s: Settings) -> Delivery:
+    """Digests go to the active English subscribers (the Arabic brief isn't built yet).
+    Checked before any LLM call: without these settings the unsubscribe links couldn't work"""
+    if not (os.environ.get("PUBLIC_API_URL") or "").strip():
+        raise RuntimeError("PUBLIC_API_URL is not set: the unsubscribe links would lead nowhere")
+    a = get_api_settings()          # also refuses a missing or short HMAC_SECRET
+    return Delivery(make_mailer(s), a.hmac_secret, a.public_api_url, lang="en")
+
+
+def _deliver(s: Settings, delivery: Delivery, digest: Digest) -> int:
+    """The list comes from its own short connection and the sends run with none open: Neon closes
+    a connection idle for ~5 min, and one send per subscriber can take minutes"""
+    with db.connect(s.database_url) as conn:
+        subscribers = db.fetch_active_subscribers(conn, delivery.lang)
+    return send_to_subscribers(delivery, digest, subscribers)
 
 
 def rank(articles: list[dict], cfg: SourcesConfig) -> list[dict]:
@@ -214,7 +233,7 @@ def _summarizer_or_none(s: Settings) -> Summarizer | None:
 
 def run_digest(s: Settings, send: bool = True) -> RunResult:
     """send=False builds the digest (LLM calls included) without emailing or marking articles"""
-    emailer = make_emailer(s) if send else None   # fail fast on bad email config
+    delivery = make_delivery(s) if send else None   # fail fast on bad email or link config
     summarizer = _summarizer_or_none(s)
     cap = summarizer.max_input if summarizer else s.max_per_category
 
@@ -232,10 +251,11 @@ def run_digest(s: Settings, send: bool = True) -> RunResult:
     digest = build_summary_digest(sections, s.timezone, lead=lead, curiosity=curiosity)
 
     # The first connection would sit idle for minutes during the LLM phase and Neon suspends the
-    # compute after ~5 min idle, killing it. Reconnect before sending: if the DB is down we fail before the email
+    # compute after ~5 min idle, killing it. Fresh connections from here: if the DB is down we fail before any email
+    if send:
+        _deliver(s, delivery, digest)
     with db.connect(s.database_url) as conn:
         if send:
-            emailer.send(digest.subject, digest.html, digest.text)
             db.save_digest(conn, "summary", digest.subject, digest.payload,
                            summarizer.label if summarizer else None,
                            usage.input_tokens, usage.output_tokens, fallbacks)
@@ -253,7 +273,7 @@ def run_update(s: Settings, send: bool = True) -> RunResult:
     """The short mid-day email. Only the articles behind the stories it shows are marked as sent, so the
     evening brief still covers the rest. Fewer than MIN_UPDATE_STORIES worth showing: nothing is sent.
     An LLM failure fails the run: for an optional email a headline fallback isn't worth sending"""
-    emailer = make_emailer(s) if send else None
+    delivery = make_delivery(s) if send else None
     summarizer = make_summarizer(s)   # raises LLMError without an API key
 
     with db.connect(s.database_url) as conn:
@@ -281,9 +301,10 @@ def run_update(s: Settings, send: bool = True) -> RunResult:
         log.info("No update sent: %d stories worth showing (minimum %d)", len(pairs), MIN_UPDATE_STORIES)
 
     # Reconnect: the first connection sat idle during the LLM call (see run_digest)
+    if send and digest:
+        _deliver(s, delivery, digest)
     with db.connect(s.database_url) as conn:
         if send and digest:
-            emailer.send(digest.subject, digest.html, digest.text)
             db.save_digest(conn, "update", digest.subject, digest.payload, summarizer.label,
                            usage.input_tokens, usage.output_tokens, [])
             db.mark_sent(conn, marked)
@@ -298,7 +319,7 @@ def run_weekly(s: Settings, send: bool = True) -> RunResult:
     """The Sunday "Khabar Artificial Expert": one analysis per section from the stories sent this week, with
     WEEKLY_MODEL. Nothing is ingested or marked. A failed section is skipped and a failed overview only
     loses the opening paragraph; if no section succeeds the run fails and nothing is sent"""
-    emailer = make_emailer(s) if send else None
+    delivery = make_delivery(s) if send else None
     summarizer = make_weekly_summarizer(s)   # raises LLMError without WEEKLY_API_KEY
     cfg = load_sources(s.sources_path)
 
@@ -343,9 +364,10 @@ def run_weekly(s: Settings, send: bool = True) -> RunResult:
     digest = build_weekly_digest(sections, s.timezone, overview) if sections else None
     considered = sum(len(v) for v in week.values())
     # Reconnect: the first connection sat idle during the LLM calls (see run_digest)
+    if send and digest:
+        _deliver(s, delivery, digest)
     with db.connect(s.database_url) as conn:
         if send and digest:
-            emailer.send(digest.subject, digest.html, digest.text)
             db.save_digest(conn, "weekly", digest.subject, digest.payload, summarizer.label,
                            usage.input_tokens, usage.output_tokens, [])
         db.finish_run(conn, run_id, 0, 0, errors)

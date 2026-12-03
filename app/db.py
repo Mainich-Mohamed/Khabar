@@ -327,3 +327,10 @@ def delete_old_attempts(conn: psycopg.Connection, days: int = 2) -> int:
 def find_subscriber_id(conn: psycopg.Connection, email: str) -> int | None:
     row = conn.execute("SELECT id FROM subscribers WHERE email = %s", (email,)).fetchone()
     return row["id"] if row else None
+
+def fetch_active_subscribers(conn: psycopg.Connection, brief_lang: str) -> list[dict]:
+    """Who receives the digest in that language: confirmed and not unsubscribed"""
+    return conn.execute(
+        "SELECT id, email FROM subscribers WHERE status = 'active' AND brief_lang = %s ORDER BY id",
+        (brief_lang,),
+    ).fetchall()

@@ -2,8 +2,9 @@ from datetime import datetime
 
 import pytest
 
-from app.digest import (Lead, Section, UpdateItem, WeeklySection, build_headlines, build_summary_digest,
-                        build_update_digest, build_weekly_digest, slot_label)
+from app.digest import (UNSUBSCRIBE_TEXT, UNSUBSCRIBE_URL, Lead, Section, UpdateItem, WeeklySection,
+                        build_headlines, build_summary_digest, build_update_digest, build_weekly_digest,
+                        personalize, slot_label)
 from app.llm import Analysis, Curiosity, Overview, Story
 
 TZ = "Africa/Casablanca"
@@ -278,7 +279,7 @@ def test_weekly_digest_text_version():
     d = build_weekly_digest([weekly()], TZ, OVERVIEW)
     assert "ECONOMY\n\nExpensive money\n\nFirst point.\n" in d.text
     assert "Based on this week's stories:\n* Rates rise\n  - BBC: https://bbc.test/1" in d.text
-    assert d.text.endswith("not established fact.")
+    assert d.text.endswith(f"not established fact.\n\n{UNSUBSCRIBE_TEXT}")
 
 
 def test_weekly_digest_payload():
@@ -288,3 +289,23 @@ def test_weekly_digest_payload():
     assert d.payload["overview"] == {"intro": "The week in short.", "subject": "Money got expensive"}
     assert "stories" not in d.payload["sections"][0]
     assert "overview" not in build_weekly_digest([weekly()], TZ).payload
+
+
+@pytest.mark.parametrize("build", [
+    lambda: build_summary_digest([Section("geo", "Geopolitics", stories=[story()])], TZ),
+    lambda: build_update_digest([item("First"), item("Second")], TZ),
+    lambda: build_weekly_digest([weekly()], TZ),
+])
+def test_every_digest_has_an_unsubscribe_link_in_html_and_text(build):
+    d = build()
+    assert f'href="{UNSUBSCRIBE_URL}"' in d.html and UNSUBSCRIBE_TEXT in d.text
+
+
+def test_personalize_puts_in_the_recipients_link_and_leaves_no_placeholder():
+    d = build_update_digest([item("First"), item("Second")], TZ)
+    url = "https://api.test/unsubscribe?t=7.sig&lang=en"
+    p = personalize(d, url)
+    assert 'href="https://api.test/unsubscribe?t=7.sig&amp;lang=en"' in p.html
+    assert f"Unsubscribe: {url}" in p.text
+    assert UNSUBSCRIBE_URL not in p.html and UNSUBSCRIBE_URL not in p.text
+    assert UNSUBSCRIBE_URL in d.html    # the shared digest stays as it was for the next recipient
