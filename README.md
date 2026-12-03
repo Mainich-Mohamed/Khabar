@@ -4,10 +4,9 @@
 
 **The news, read for you. Three short briefs a day, and one expert analysis every Sunday.**
 
-
+**[Try it: khabar.khabar-news.workers.dev](https://khabar.khabar-news.workers.dev)** · free · English and Arabic
 
 https://github.com/user-attachments/assets/b5349c86-bb4c-45bf-ba60-c9dfa734c3f6
-
 
 </div>
 
@@ -15,9 +14,9 @@ https://github.com/user-attachments/assets/b5349c86-bb4c-45bf-ba60-c9dfa734c3f6
 
 Khabar (خبر, "news") reads 33 trusted outlets in English, French and Arabic, merges the stories that cover the same event, and emails you a short brief with a link to every source.
 
-On Sundays, the **Khabar Artificial Expert** goes further: it rereads everything Khabar sent you that week and explains what it means.
+On Sundays, the **Khabar Artificial Expert** goes further: it rereads everything Khabar sent that week and explains what it means.
 
-No app, no feed, no scrolling. Just your inbox.
+No app, no feed, no scrolling. Sign up on the site, confirm your email, and the briefs come to your inbox.
 
 ## What lands in your inbox
 
@@ -37,35 +36,39 @@ No app, no feed, no scrolling. Just your inbox.
 
 ### The Khabar Artificial Expert
 
-
-
 https://github.com/user-attachments/assets/0b1848c3-52bc-47de-9f69-884f73b15fb0
 
-
-Once a week, an AI analyst takes each topic and writes 300 to 400 words on:
-- **what is happening:** the events of the week, read together;
-- **why:** the forces and patterns behind them;
-- **what could come next:** possible scenarios and what to watch.
-
-It opens with **the week in one paragraph**, which ties the topics together. Every analysis ends with **"Based on this week's stories"**, linking the briefs it relied on.
-
-The analysis is free to reason, but **it can't invent events**: every fact comes from stories Khabar already sent you.
+Once a week, an AI analyst takes each topic and writes 300 to 400 words on **what is happening**, **why**, and **what could come next**. It opens with the week in one paragraph and ends each topic with the briefs it relied on. It is free to reason, but **it can't invent events**: every fact comes from stories Khabar already sent.
 
 ## How it works
 
 ```
 Daily    33 RSS feeds ─► rank by source trust and recency ─► read the article leads
-                     ─► Gemini groups and summarizes each topic ─► email ─► remember what was sent
+                     ─► Gemini groups and summarizes each topic ─► one email per subscriber
 
-Sunday   the week's sent stories ─► one expert analysis per topic (Groq, gpt-oss-120b)
-                                 ─► the week in one paragraph ─► email
+Sunday   the week's sent stories ─► one analysis per topic (Groq) ─► email
+
+Signup   landing page ─► API ─► confirmation email ─► subscribed
 ```
 
-The model returns story numbers, never links. Khabar maps the numbers back to the real articles, so a link in your inbox can't be made up. If a topic's AI call fails, that topic falls back to plain headlines, and the email still goes out.
+## Engineering highlights
+
+- **Links can't be made up.** The model returns story numbers, never URLs; Khabar maps them back to the real articles.
+- **It degrades instead of failing.** If a topic's AI call fails, that topic falls back to headlines and the email still goes out.
+- **Safe signup.** Double opt-in with hashed, expiring tokens, rate limits, a honeypot, and one-click unsubscribe (RFC 8058).
+- **Privacy.** Rate-limit data is stored as HMAC hashes, and logs show counts, never addresses.
+- **Free to run.** Neon, Render, Cloudflare and GitHub Actions, with a Cloudflare Worker that starts each run on time.
+- **Tested.** 350 tests, run by a Jenkins pipeline.
+
+## Stack
+
+Python · FastAPI · PostgreSQL · React · TypeScript · Tailwind · Gemini · Groq · Gmail API · GitHub Actions · Cloudflare · Render · Docker · Jenkins
 
 ## Run it locally
 
-You need Docker, a Gmail account with an [App Password](https://myaccount.google.com/apppasswords), and two free API keys: [Gemini](https://aistudio.google.com) for the daily briefs and [Groq](https://console.groq.com) for the Sunday analysis.
+You need Docker, Python 3.12, a Gmail account, and two free API keys: [Gemini](https://aistudio.google.com) for the daily briefs and [Groq](https://console.groq.com) for the Sunday analysis. Every setting is documented in [`.env.example`](.env.example).
+
+**The digest**
 
 ```bash
 git clone https://github.com/Mainich-Mohamed/Khabar.git
@@ -76,21 +79,31 @@ docker compose up -d db
 docker compose run --rm app check-feeds       # are all the feeds reachable?
 docker compose run --rm app preview           # build a brief into preview.html, send nothing
 docker compose run --rm app preview-weekly    # build the Sunday analysis, send nothing
-docker compose run --rm app run               # send a real brief
 ```
 
-`docker compose up -d --build scheduler` keeps sending the full briefs at `DIGEST_HOURS`. The afternoon update and the Sunday analysis are started by the hosted setup below, or by hand with `update` and `weekly`.
+Sending a real brief (`run`) also needs `HMAC_SECRET` and `PUBLIC_API_URL`, because each email carries an unsubscribe link to the API.
 
-## Run it without a server
+**The signup API and the site**
 
-This is how Khabar runs in production, for free:
+```bash
+pip install -r requirements.txt
+uvicorn app.api:app --reload                  # http://localhost:8000, needs HMAC_SECRET in .env
 
-- **[Neon](https://neon.com)** hosts the PostgreSQL database.
-- **GitHub Actions** runs each job (`.github/workflows/digest.yml`).
-- **A Cloudflare Worker** (`deploy/cloudflare/trigger.js`) starts every run on time, because GitHub's own cron ran hours late.
-- **Healthchecks** emails you if a run is missed.
+cd site
+npm install
+VITE_API_URL=http://localhost:8000 npm run dev    # http://localhost:5173
+```
 
-Add these repository secrets: `DATABASE_URL`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_TO`, `GEMINI_API_KEY`, `WEEKLY_API_KEY`, `HEALTHCHECK_URL`.
+**The tests**
+
+```bash
+pip install -r requirements-dev.txt
+pytest                                        # integration tests run when TEST_DATABASE_URL is set
+```
+
+## Deploy your own
+
+Khabar runs for free: **Neon** for the database, **Render** for the signup API, **Cloudflare** for the site and the run trigger (`deploy/cloudflare/trigger.js`), **GitHub Actions** for the digest, the signup sweep and the backups, and **Healthchecks** to warn about a missed brief. The settings each service needs are listed in [`.env.example`](.env.example). `HMAC_SECRET` must be the same on Render and in GitHub Actions.
 
 ## Make it yours
 
@@ -98,18 +111,17 @@ Add these repository secrets: `DATABASE_URL`, `SMTP_USER`, `SMTP_PASSWORD`, `EMA
 - **Language and style:** `DIGEST_LANGUAGE`, `DIGEST_VOICE` (`lively` or `plain`), `TIMEZONE`.
 - **Models:** `GEMINI_MODEL` for the briefs; `WEEKLY_MODEL` and `WEEKLY_BASE_URL` for the analysis, which works with any OpenAI-compatible API.
 
-Every setting is documented in `.env.example`.
-
-## Stack
-
-Python · PostgreSQL · Docker · GitHub Actions · Cloudflare Workers · Gemini · Groq · Gmail SMTP
-
 ## Roadmap
 
 - [x] Daily briefs with deduplication and updates
-- [x] Always-on hosting
+- [x] Always-on hosting on free tiers
 - [x] Khabar Artificial Expert, the Sunday analysis
+- [x] Public signup with double opt-in and one-click unsubscribe
 - [ ] Mobile app
+
+## Author
+
+Built by **Mohamed Mainich** ([@Mainich-Mohamed](https://github.com/Mainich-Mohamed)).
 
 ## License
 
