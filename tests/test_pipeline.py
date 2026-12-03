@@ -346,7 +346,9 @@ def wired(monkeypatch, sources_cfg, article, settings):
         sources_cfg, unsent, {"geopolitics": unsent}, new_articles=3, errors=["Feed X: down"]))
     monkeypatch.setattr(pipeline, "_summarizer_or_none", lambda s: FakeSummarizer({"Geopolitics": None}))
     sent = []
-    monkeypatch.setattr(pipeline, "make_emailer", lambda s: SimpleNamespace(send=lambda *a: sent.append(a)))
+    monkeypatch.setattr(pipeline, "make_delivery", lambda s: SimpleNamespace(lang="en"))
+    monkeypatch.setattr(pipeline, "send_to_subscribers",
+                        lambda delivery, digest, subscribers: sent.append((digest.subject, subscribers)) or 1)
     return SimpleNamespace(db=fake_db, sent=sent, settings=settings)
 
 
@@ -362,7 +364,7 @@ def test_run_digest_uses_a_fresh_connection_for_the_writes(wired):
     connects = []
     wired.db.connect = lambda url: connects.append(url) or FakeConn()
     run_digest(wired.settings, send=True)
-    assert len(connects) == 2          # one for prepare, one for send + writes
+    assert len(connects) == 3          # prepare, the subscriber list, the writes
 
 
 def test_run_digest_fails_before_sending_when_reconnect_fails(wired):
@@ -378,6 +380,36 @@ def test_run_digest_fails_before_sending_when_reconnect_fails(wired):
     with pytest.raises(RuntimeError):
         run_digest(wired.settings, send=True)
     assert wired.sent == []            # no email if the DB is unreachable
+
+
+def test_run_digest_sends_to_the_active_english_subscribers(wired):
+    asked = []
+    wired.db.fetch_active_subscribers = lambda conn, lang: asked.append(lang) or [{"id": 1, "email": "a@x.com"}]
+    run_digest(wired.settings, send=True)
+    assert asked == ["en"] and wired.sent[0][1] == [{"id": 1, "email": "a@x.com"}]
+
+
+def test_run_digest_marks_nothing_when_delivery_fails(wired, monkeypatch):
+    def fail(*a):
+        raise RuntimeError("Digest not delivered: all 2 send(s) failed")
+    monkeypatch.setattr(pipeline, "send_to_subscribers", fail)
+    with pytest.raises(RuntimeError):
+        run_digest(wired.settings, send=True)
+    assert "save_digest" not in wired.db.calls and "mark_sent" not in wired.db.calls
+
+
+def test_make_delivery_needs_public_api_url(settings, monkeypatch):
+    monkeypatch.setenv("HMAC_SECRET", "s" * 32)
+    monkeypatch.delenv("PUBLIC_API_URL", raising=False)
+    with pytest.raises(RuntimeError, match="PUBLIC_API_URL"):
+        pipeline.make_delivery(settings)
+
+
+def test_make_delivery_uses_the_api_secret_and_url(settings, monkeypatch):
+    monkeypatch.setenv("HMAC_SECRET", "s" * 32)
+    monkeypatch.setenv("PUBLIC_API_URL", "https://api.test/")
+    d = pipeline.make_delivery(settings)
+    assert (d.hmac_secret, d.public_api_url, d.lang) == ("s" * 32, "https://api.test", "en")
 
 
 def test_run_digest_preview_sends_and_marks_nothing(wired):
