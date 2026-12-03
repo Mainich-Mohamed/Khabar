@@ -14,7 +14,7 @@ https://github.com/user-attachments/assets/b5349c86-bb4c-45bf-ba60-c9dfa734c3f6
 
 Khabar (خبر, "news") reads 33 trusted outlets in English, French and Arabic, merges the stories that cover the same event, and emails you a short brief with a link to every source.
 
-On Sundays, the **Khabar Artificial Expert** goes further: it rereads everything Khabar sent that week and explains what it means.
+On Sundays, the **Khabar Artificial Expert** goes further: it rereads everything Khabar sent that week, analyze it and explains it to you.
 
 No app, no feed, no scrolling. Sign up on the site, confirm your email, and the briefs come to your inbox.
 
