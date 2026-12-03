@@ -315,6 +315,20 @@ def test_unsent_confirmations_listed_until_marked(conn):
     assert db.fetch_unsent_confirmations(conn, min_age_minutes=0) == []
 
 
+def test_active_subscribers_are_confirmed_ones_in_that_language(conn):
+    en = db.upsert_pending_subscriber(conn, "en@test.com", "en", "h1")
+    db.confirm_subscriber(conn, "h1")
+    ar = db.upsert_pending_subscriber(conn, "ar@test.com", "ar", "h2")
+    db.confirm_subscriber(conn, "h2")
+    db.upsert_pending_subscriber(conn, "pending@test.com", "en", "h3")
+    gone = db.upsert_pending_subscriber(conn, "gone@test.com", "en", "h4")
+    db.confirm_subscriber(conn, "h4")
+    db.unsubscribe(conn, gone)
+
+    assert db.fetch_active_subscribers(conn, "en") == [{"id": en, "email": "en@test.com"}]
+    assert [r["id"] for r in db.fetch_active_subscribers(conn, "ar")] == [ar]
+
+
 def test_record_attempt_counts_per_ip_and_per_email(conn):
     db.record_attempt(conn, "ip1", "e1")
     db.record_attempt(conn, "ip1", "e2")
