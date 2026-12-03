@@ -234,8 +234,12 @@ def create_app(s: Settings, a: ApiSettings, mailer: Mailer | None = None, connec
                     button_form("/unsubscribe", "t", t, lang, PAGES[lang]["unsub_button"]))
 
     @app.post("/unsubscribe", response_class=HTMLResponse)
-    def post_unsubscribe(form: dict = Depends(form_fields)):
-        t, lang = form.get("t", ""), _lang(form.get("lang"))
+    def post_unsubscribe(request: Request, form: dict = Depends(form_fields)):
+        # The page's button sends t in the body; Gmail's one-click button (RFC 8058) POSTs
+        # to the List-Unsubscribe URL, so t comes in the query string instead
+        query = request.query_params
+        t = form.get("t") or query.get("t", "")
+        lang = _lang(form.get("lang") or query.get("lang"))
         subscriber_id = signup.verify_unsubscribe_token(t, a.hmac_secret)
         if subscriber_id is None:
             return page(lang, "bad_unsub_title", "bad_unsub_body", status=400)

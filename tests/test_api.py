@@ -181,6 +181,14 @@ def test_unsubscribe_needs_the_button(client, fake_db):
     assert fake_db.unsubscribed == [42]
 
 
+def test_one_click_unsubscribe_reads_the_token_from_the_url(client, fake_db):
+    token = signup.unsubscribe_token(42, SECRET)
+    r = client.post("/unsubscribe", params={"t": token, "lang": "en"},
+                    data={"List-Unsubscribe": "One-Click"})
+    assert r.status_code == 200
+    assert fake_db.unsubscribed == [42]
+
+
 def test_tampered_unsubscribe_link_is_refused(client, fake_db):
     token = signup.unsubscribe_token(42, "another-secret-another-secret-xx")
     assert client.get("/unsubscribe", params={"t": token}).status_code == 400
