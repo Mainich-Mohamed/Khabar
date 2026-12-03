@@ -23,13 +23,16 @@ class Mailer:
         _require({"SMTP_USER": user, "SMTP_PASSWORD": password})
         self.host, self.port, self.user, self.password = host, port, user, password
 
-    def _message(self, subject: str, html: str, text: str, to_header: str) -> EmailMessage:
+    def _message(self, subject: str, html: str, text: str, to_header: str,
+                 headers: dict[str, str] | None = None) -> EmailMessage:
         msg = EmailMessage()
         msg["Subject"] = subject
         msg["From"] = f"Khabar <{self.user}>"
         msg["To"] = to_header
         msg["Date"] = formatdate(localtime=True)
         msg["Message-ID"] = make_msgid(domain="news-digest.local")
+        for name, value in (headers or {}).items():
+            msg[name] = value
         msg.set_content(text)                 # plain-text fallback
         msg.add_alternative(html, subtype="html")
         return msg
@@ -56,10 +59,12 @@ class Mailer:
                     raise
                 time.sleep(5 * attempt)
 
-    def send_one(self, to: str, subject: str, html: str, text: str, timeout: float = 10) -> None:
+    def send_one(self, to: str, subject: str, html: str, text: str, timeout: float = 10,
+                 headers: dict[str, str] | None = None) -> None:
         """One attempt with a short timeout: a browser is waiting for the answer.
         A failed send is retried later by the sweep, not here"""
-        self._deliver(self._message(subject, html, text, to_header=to), [to], attempts=1, timeout=timeout)
+        self._deliver(self._message(subject, html, text, to_header=to, headers=headers),
+                      [to], attempts=1, timeout=timeout)
 
 
 class GmailApiMailer(Mailer):
@@ -96,9 +101,10 @@ class GmailApiMailer(Mailer):
         self._token_expires = time.monotonic() + body.get("expires_in", 3600) - 60
         return self._token
 
-    def send_one(self, to: str, subject: str, html: str, text: str, timeout: float = 10) -> None:
+    def send_one(self, to: str, subject: str, html: str, text: str, timeout: float = 10,
+                 headers: dict[str, str] | None = None) -> None:
         """One attempt, like the SMTP version: the sweep retries failures later"""
-        msg = self._message(subject, html, text, to_header=to)
+        msg = self._message(subject, html, text, to_header=to, headers=headers)
         raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
         res = self.http.post(self.SEND_URL, json={"raw": raw}, timeout=timeout,
                              headers={"Authorization": f"Bearer {self._access_token()}"})

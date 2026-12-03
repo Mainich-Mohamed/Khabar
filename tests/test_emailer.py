@@ -118,6 +118,14 @@ def test_send_one_addresses_only_the_recipient():
     assert smtp.to_addrs == ["x@test"] and smtp.sent[0]["To"] == "x@test"
 
 
+def test_send_one_adds_extra_headers():
+    headers = {"List-Unsubscribe": "<https://api.test/u?t=1>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
+    emailer.Mailer("smtp.test", 587, "me@test", "pw").send_one("x@test", "s", "<p>h</p>", "t", headers=headers)
+    msg = FakeSMTP.instances[0].sent[0]
+    assert msg["List-Unsubscribe"] == "<https://api.test/u?t=1>"
+    assert msg["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+
+
 class FakeGoogle:
     """Stands in for Google's token and Gmail endpoints: no network in tests"""
 
@@ -149,6 +157,13 @@ def test_gmail_api_sends_the_message_as_base64url_raw():
     assert req.headers["Authorization"] == "Bearer tok1"
     msg = message_from_bytes(base64.urlsafe_b64decode(json.loads(req.content)["raw"]))
     assert (msg["To"], msg["From"], msg["Subject"]) == ("to@x.com", "Khabar <me@gmail.com>", "Subject")
+
+
+def test_gmail_api_sends_extra_headers():
+    google = FakeGoogle()
+    gmail(google).send_one("to@x.com", "S", "<p>h</p>", "h", headers={"List-Unsubscribe": "<https://api.test/u>"})
+    msg = message_from_bytes(base64.urlsafe_b64decode(json.loads(google.sends[0].content)["raw"]))
+    assert msg["List-Unsubscribe"] == "<https://api.test/u>"
 
 
 def test_gmail_api_reuses_the_access_token_until_it_expires(monkeypatch):
