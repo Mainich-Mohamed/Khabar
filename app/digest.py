@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from html import escape
 from zoneinfo import ZoneInfo
@@ -14,6 +14,10 @@ MARKS = "https://raw.githubusercontent.com/Mainich-Mohamed/Khabar/main/brand/ema
 _SOURCE_LINK = "text-decoration:underline;display:inline-block;padding:10px 14px 10px 0;line-height:24px"
 _LINK_ON_PAPER = f"color:{GREEN};{_SOURCE_LINK}"
 _HEADLINE_LINK = f"color:{GREEN};text-decoration:underline"
+# Each recipient's own link replaces this in personalize(). .invalid never resolves (RFC 2606),
+# so a copy that skips personalize(), like a preview, has a dead link and never someone else's
+UNSUBSCRIBE_URL = "https://unsubscribe.invalid/"
+UNSUBSCRIBE_TEXT = f"Unsubscribe: {UNSUBSCRIBE_URL}"
 COUNT_WORDS = {2: "Two", 3: "Three", 4: "Four", 5: "Five"}   # MIN_UPDATE_STORIES to MAX_UPDATE_STORIES
 
 DARK_CSS = """@media (prefers-color-scheme: dark) {
@@ -159,7 +163,10 @@ def _rule() -> str:
 def _footer(*lines: str) -> str:
     text = "".join(f'<div class="muted" style="font-size:12px;line-height:1.5;color:{MUTED}">{escape(x)}</div>'
                    for x in lines)
-    return _band(_rule() + text, padding="24px 28px 32px")
+    unsubscribe = (f'<div class="muted" style="font-size:12px;line-height:1.5;color:{MUTED};padding-top:8px">'
+                   "You're getting this because you subscribed to Khabar. "
+                   f'{_link(UNSUBSCRIBE_URL, "Unsubscribe", "color:inherit;text-decoration:underline")}</div>')
+    return _band(_rule() + text + unsubscribe, padding="24px 28px 32px")
 
 
 def _update_item(n: int, it: UpdateItem) -> str:
@@ -305,6 +312,7 @@ def build_summary_digest(sections: list[Section], tz: str, fallback_note: bool =
         payload["lead"] = {**lead.story.to_dict(), "category": lead.key, "label": lead.label}
     if curiosity:
         payload["curiosity"] = curiosity.to_dict()
+    t += ["", UNSUBSCRIBE_TEXT]
     return Digest(subject=subject, html=html, text="\n".join(t), payload=payload)
 
 
@@ -348,6 +356,7 @@ def build_update_digest(items: list[UpdateItem], tz: str) -> Digest:
         sec["stories"].append(it.story.to_dict())
     payload = {"generated_at": now.isoformat(), "slot": slot.lower(), "sections": list(sections.values())}
     html = _page(f"Khabar · {slot} update", teaser, bands)
+    t += ["", UNSUBSCRIBE_TEXT]
     return Digest(subject=subject, html=html, text="\n".join(t), payload=payload)
 
 
@@ -390,8 +399,17 @@ def build_weekly_digest(sections: list[WeeklySection], tz: str, overview: Overvi
                "sections": [{"category": s.key, "label": s.label, "analysis": s.analysis.to_dict()} for s in sections]}
     if overview:
         payload["overview"] = {"intro": overview.intro, "subject": overview.subject}
+    t += ["", UNSUBSCRIBE_TEXT]
     return Digest(subject=subject, html=_page("Khabar · Artificial Expert", teaser, bands),
                   text="\n".join(t), payload=payload)
+
+
+def personalize(digest: Digest, unsubscribe_url: str) -> Digest:
+    """One recipient's copy, with their own unsubscribe link in place of the placeholder.
+    The HTML needs the escaped form: the URL's & must be written &amp; inside href"""
+    return replace(digest,
+                   html=digest.html.replace(UNSUBSCRIBE_URL, escape(unsubscribe_url, quote=True)),
+                   text=digest.text.replace(UNSUBSCRIBE_URL, unsubscribe_url))
 
 
 def build_headlines(rows: list[dict], categories: dict[str, str], tz: str) -> Digest:
