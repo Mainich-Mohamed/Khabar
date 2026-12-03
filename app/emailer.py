@@ -125,3 +125,11 @@ class Emailer(Mailer):
     def send(self, subject: str, html: str, text: str) -> None:
         # recipients stay private: they only go in the SMTP envelope
         self._deliver(self._message(subject, html, text, to_header=self.user), self.to, attempts=3, timeout=30)
+
+
+def make_mailer(s) -> Mailer:
+    """Signup emails, the sweep and the digests all send the same way: through the Gmail API when
+    a refresh token is set (Render's free plan blocks SMTP), through SMTP otherwise"""
+    if s.gmail_refresh_token:
+        return GmailApiMailer(s.smtp_user, s.gmail_client_id, s.gmail_client_secret, s.gmail_refresh_token)
+    return Mailer(s.smtp_host, s.smtp_port, s.smtp_user, s.smtp_password)

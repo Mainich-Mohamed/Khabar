@@ -1,6 +1,7 @@
 import base64
 import json
 import smtplib
+from types import SimpleNamespace
 from email import message_from_bytes
 
 import httpx
@@ -200,3 +201,11 @@ def test_gmail_api_401_on_send_drops_the_cached_token():
 def test_gmail_api_needs_all_its_settings():
     with pytest.raises(RuntimeError, match="GMAIL_REFRESH_TOKEN"):
         GmailApiMailer("me@gmail.com", "cid", "csecret", "")
+
+
+def test_make_mailer_uses_gmail_api_only_when_a_refresh_token_is_set():
+    s = SimpleNamespace(smtp_host="h", smtp_port=587, smtp_user="me@gmail.com", smtp_password="p",
+                        gmail_client_id="cid", gmail_client_secret="cs", gmail_refresh_token="")
+    assert type(emailer.make_mailer(s)) is emailer.Mailer
+    s.gmail_refresh_token = "rt"
+    assert isinstance(emailer.make_mailer(s), GmailApiMailer)

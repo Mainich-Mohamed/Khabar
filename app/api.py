@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from app import db, signup
 from app.config import ApiSettings, Settings, get_api_settings, get_settings
 from app.digest import AMBER, FONT, GREEN, INK, MUTED, ON_GREEN, PAPER
-from app.emailer import GmailApiMailer, Mailer
+from app.emailer import Mailer, make_mailer
 from app.signup_emails import already_subscribed_email, confirmation_email
 
 log = logging.getLogger("signup-api")
@@ -104,14 +104,8 @@ def _lang(raw: str | None) -> str:
     return raw if raw in PAGES else "en"
 
 
-def _signup_mailer(s: Settings, a: ApiSettings) -> Mailer:
-    if a.gmail_refresh_token:
-        return GmailApiMailer(s.smtp_user, a.gmail_client_id, a.gmail_client_secret, a.gmail_refresh_token)
-    return Mailer(s.smtp_host, s.smtp_port, s.smtp_user, s.smtp_password)
-
-
 def create_app(s: Settings, a: ApiSettings, mailer: Mailer | None = None, connect=db.connect) -> FastAPI:
-    mailer = mailer or _signup_mailer(s, a)
+    mailer = mailer or make_mailer(s)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):

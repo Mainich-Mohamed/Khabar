@@ -22,7 +22,7 @@ import sys
 from app import db
 from app.config import get_settings, load_sources
 from app.digest import build_headlines
-from app.emailer import GmailApiMailer, Mailer
+from app.emailer import make_mailer
 from app.ingest import fetch_feed, ingest_all, make_client
 from app.llm import LLMError, make_summarizer
 from app.pipeline import make_emailer, run_digest, run_update, run_weekly
@@ -153,22 +153,13 @@ def cmd_llm_test(s) -> int:
     return 0
 
 
-def _sweep_mailer(s) -> Mailer:
-    """Same choice as the API: the Gmail API when a refresh token is set, SMTP otherwise"""
-    env = lambda k: (os.environ.get(k) or "").strip()
-    if env("GMAIL_REFRESH_TOKEN"):
-        return GmailApiMailer(s.smtp_user, env("GMAIL_CLIENT_ID"), env("GMAIL_CLIENT_SECRET"),
-                              env("GMAIL_REFRESH_TOKEN"))
-    return Mailer(s.smtp_host, s.smtp_port, s.smtp_user, s.smtp_password)
-
-
 def cmd_sweep(s) -> int:
     # Required here, no localhost default: a wrong value would email links that lead nowhere
     public_api_url = (os.environ.get("PUBLIC_API_URL") or "").strip().rstrip("/")
     if not public_api_url:
         print("PUBLIC_API_URL is not set: confirmation links would lead nowhere. Nothing done.")
         return 1
-    mailer = _sweep_mailer(s)
+    mailer = make_mailer(s)
     with db.connect(s.database_url) as conn:
         db.ensure_schema(conn)
         r = run_sweep(conn, mailer, public_api_url)
