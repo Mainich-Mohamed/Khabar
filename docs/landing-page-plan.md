@@ -19,8 +19,8 @@ The email form is the only call to action.
   `brand/email-mockup/HANDOFF.md`.
 - **Languages:** English and Arabic (right-to-left). The language toggle changes the page itself and is
   always visible. (French version in future, maybe 😜😶‍🌫️)
-- **Brief language:** chosen by the subscriber at signup. The Arabic brief does not exist yet, so Arabic
-  is shown as "coming soon" and those subscribers join a waitlist.
+- **Brief language:** chosen by the subscriber at signup. The daily Arabic brief is sent; the Sunday
+  analysis is not yet available in Arabic, and the form says so when Arabic is selected.
 - **Signup:** double opt-in, then one email per subscriber with its own unsubscribe link.
 - **Layout:** one responsive page, with a desktop layout from about 1024px. Not two separate versions.
   Changed: the desktop page was built first, and the mobile layout comes next.
