@@ -37,6 +37,9 @@ SCHEMA_UPGRADES = [
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_digests_created ON digests (created_at DESC)",
+    # Language of the digest. The Arabic copy of a brief is stored too, but history and the weekly
+    # analysis read the English rows only
+    "ALTER TABLE digests ADD COLUMN IF NOT EXISTS lang TEXT NOT NULL DEFAULT 'en' CHECK (lang IN ('en', 'ar'))",
     # URLs can exceed the btree entry limit (~2.7 KB; Google News links reach 3+ KB), so uniqueness
     # is enforced on the md5 of the URL. The index must exist before the old constraint is dropped
     "CREATE UNIQUE INDEX IF NOT EXISTS articles_url_md5_key ON articles (md5(url))",
@@ -107,11 +110,12 @@ def fetch_all_unsent(conn: psycopg.Connection, hours: int = 24) -> list[dict]:
     ).fetchall()
 
 def fetch_recent_stories(conn: psycopg.Connection, hours: int = 48) -> dict[str, list[dict]]:
-    """Stories emailed in the last `hours`, grouped by category, newest digest first (update detection)"""
+    """Stories emailed in the last `hours`, grouped by category, newest digest first (update detection).
+    English digests only: the Arabic copy is a rewrite of them and must not count as history"""
     rows = conn.execute(
         """
         SELECT payload FROM digests
-        WHERE kind IN ('summary', 'update') AND created_at > now() - make_interval(hours => %s)
+        WHERE kind IN ('summary', 'update') AND lang = 'en' AND created_at > now() - make_interval(hours => %s)
         ORDER BY created_at DESC
         """,
         (hours,),
@@ -135,7 +139,7 @@ def fetch_recent_curiosities(conn: psycopg.Connection, days: int = 60) -> list[d
         """
         SELECT payload->'curiosity'->>'title' AS title, payload->'curiosity'->>'topic' AS topic
         FROM digests
-        WHERE kind = 'summary' AND created_at > now() - make_interval(days => %s)
+        WHERE kind = 'summary' AND lang = 'en' AND created_at > now() - make_interval(days => %s)
         ORDER BY created_at DESC
         """,
         (days,),
@@ -143,22 +147,24 @@ def fetch_recent_curiosities(conn: psycopg.Connection, days: int = 60) -> list[d
     return [r for r in rows if r["title"]]
 
 
-def digest_sent_within(conn: psycopg.Connection, kind: str, hours: int) -> bool:
-    """Was a digest of this kind saved in the last `hours`? Stops a re-run from emailing twice"""
+def digest_sent_within(conn: psycopg.Connection, kind: str, hours: int, lang: str = "en") -> bool:
+    """Was a digest of this kind and language saved in the last `hours`? Stops a re-run from emailing twice"""
     row = conn.execute(
-        "SELECT EXISTS (SELECT 1 FROM digests WHERE kind = %s AND created_at > now() - make_interval(hours => %s)) AS sent",
-        (kind, hours),
+        "SELECT EXISTS (SELECT 1 FROM digests WHERE kind = %s AND lang = %s "
+        "AND created_at > now() - make_interval(hours => %s)) AS sent",
+        (kind, lang, hours),
     ).fetchone()
     return row["sent"]
 
 
 def fetch_week_stories(conn: psycopg.Connection, days: int = 7) -> dict[str, list[dict]]:
     """Stories emailed in the last `days`, grouped by category, oldest first so each storyline reads in
-    order (the weekly analysis). Headline-only stories are skipped: a bare title gives the analyst nothing"""
+    order (the weekly analysis). Headline-only stories are skipped: a bare title gives the analyst nothing.
+    English digests only: the analysis is written from the originals, not from their Arabic rewrite"""
     rows = conn.execute(
         """
         SELECT created_at, payload FROM digests
-        WHERE kind IN ('summary', 'update') AND created_at > now() - make_interval(days => %s)
+        WHERE kind IN ('summary', 'update') AND lang = 'en' AND created_at > now() - make_interval(days => %s)
         ORDER BY created_at
         """,
         (days,),
@@ -192,13 +198,14 @@ def mark_sent(conn: psycopg.Connection, ids: list[int]) -> None:
 
 
 def save_digest(conn, kind: str, subject: str, payload: dict, model: str | None,
-                input_tokens: int, output_tokens: int, fallback_categories: list[str]) -> int:
+                input_tokens: int, output_tokens: int, fallback_categories: list[str], lang: str = "en") -> int:
     return conn.execute(
         """
-        INSERT INTO digests (kind, subject, payload, model, input_tokens, output_tokens, fallback_categories)
-        VALUES (%s, %s, %s::jsonb, %s, %s, %s, %s) RETURNING id
+        INSERT INTO digests (kind, subject, payload, model, input_tokens, output_tokens, fallback_categories, lang)
+        VALUES (%s, %s, %s::jsonb, %s, %s, %s, %s, %s) RETURNING id
         """,
-        (kind, subject, json.dumps(payload, default=str), model, input_tokens, output_tokens, fallback_categories),
+        (kind, subject, json.dumps(payload, default=str), model, input_tokens, output_tokens, fallback_categories,
+         lang),
     ).fetchone()["id"]
 
 
