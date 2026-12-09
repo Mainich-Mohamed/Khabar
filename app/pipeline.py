@@ -1,7 +1,7 @@
 """The digest run: ingest -> select -> extract -> summarize -> email -> store"""
 import logging
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
 from app import db
@@ -43,19 +43,20 @@ class RunResult:
     considered: int
     usage: Usage
     errors: list[str]
+    arabic: Digest | None = None          # the Arabic copy: built by a preview, or sent
 
 
 def make_emailer(s: Settings) -> Emailer:
     return Emailer(s.smtp_host, s.smtp_port, s.smtp_user, s.smtp_password, s.email_to)
 
 
-def make_delivery(s: Settings) -> Delivery:
-    """Digests go to the active English subscribers (the Arabic brief isn't built yet).
+def make_delivery(s: Settings, lang: str = "en") -> Delivery:
+    """Digests go to the active subscribers of one brief language, each with an unsubscribe link in it.
     Checked before any LLM call: without these settings the unsubscribe links couldn't work"""
     if not (os.environ.get("PUBLIC_API_URL") or "").strip():
         raise RuntimeError("PUBLIC_API_URL is not set: the unsubscribe links would lead nowhere")
     a = get_api_settings()          # also refuses a missing or short HMAC_SECRET
-    return Delivery(make_mailer(s), a.hmac_secret, a.public_api_url, lang="en")
+    return Delivery(make_mailer(s), a.hmac_secret, a.public_api_url, lang=lang)
 
 
 def _deliver(s: Settings, delivery: Delivery, digest: Digest) -> int:
@@ -223,6 +224,59 @@ def front_page(summarizer: Summarizer | None, sections: list[Section], recent_cu
     return lead, curiosity, usage
 
 
+def arabic_brief(summarizer: Summarizer, sections: list[Section], lead: Lead | None, curiosity: Curiosity | None,
+                 cfg: SourcesConfig, tz: str, errors: list[str]) -> tuple[Digest, Usage]:
+    """The finished English brief in Arabic: same stories and links, Arabic text and section names.
+    Raises LLMError when the stories can't be rewritten; a failed curiosity is only left out"""
+    flat = ([lead.story] if lead else []) + [st for sec in sections for st in sec.stories]
+    arabic, usage = summarizer.rewrite_arabic(flat)
+    rewritten = iter(arabic)
+    ar_lead = Lead(lead.key, cfg.label(lead.key, "ar"), next(rewritten)) if lead else None
+    ar_sections = [replace(sec, label=cfg.label(sec.key, "ar"), stories=[next(rewritten) for _ in sec.stories])
+                   for sec in sections]        # a headlines-only section keeps its source titles
+    ar_curiosity = None
+    if curiosity:
+        try:
+            ar_curiosity, u = summarizer.rewrite_curiosity_arabic(curiosity)
+            usage.add(u)
+        except LLMError as exc:
+            errors.append(f"arabic curiosity: {exc}")
+            log.warning("Arabic curiosity left out: %s", exc)
+    return build_summary_digest(ar_sections, tz, lead=ar_lead, curiosity=ar_curiosity, lang="ar"), usage
+
+
+def arabic_update(summarizer: Summarizer, items: list[UpdateItem], cfg: SourcesConfig,
+                  tz: str) -> tuple[Digest, Usage]:
+    stories, usage = summarizer.rewrite_arabic([it.story for it in items])
+    ar_items = [UpdateItem(it.key, cfg.label(it.key, "ar"), st) for it, st in zip(items, stories)]
+    return build_update_digest(ar_items, tz, lang="ar"), usage
+
+
+def run_arabic(s: Settings, build, kind: str, model: str, send: bool, errors: list[str]) -> Digest | None:
+    """The Arabic copy of a brief, run after the English one is sent and saved. Never raises: whatever goes
+    wrong is recorded in `errors` and the English brief is untouched. A preview (send=False) always builds it,
+    so the Arabic can be read before anyone has subscribed"""
+    try:
+        if send:
+            with db.connect(s.database_url) as conn:
+                if not db.fetch_active_subscribers(conn, "ar"):
+                    log.info("No Arabic subscribers: no Arabic %s built", kind)
+                    return None
+        digest, usage = build()
+        if send:
+            _deliver(s, make_delivery(s, "ar"), digest)
+            with db.connect(s.database_url) as conn:
+                db.save_digest(conn, kind, digest.subject, digest.payload, model,
+                               usage.input_tokens, usage.output_tokens, [], "ar")
+        return digest
+    except Exception as exc:  # noqa: BLE001
+        # Our own errors carry no secrets; anything else is named by type only, the Actions logs are public
+        reason = str(exc) if isinstance(exc, (LLMError, RuntimeError)) else type(exc).__name__
+        errors.append(f"arabic {kind}: {reason}")
+        log.warning("Arabic %s skipped, the English one is not affected: %s", kind, reason)
+        return None
+
+
 def _summarizer_or_none(s: Settings) -> Summarizer | None:
     try:
         return make_summarizer(s)
@@ -254,19 +308,25 @@ def run_digest(s: Settings, send: bool = True) -> RunResult:
     # compute after ~5 min idle, killing it. Fresh connections from here: if the DB is down we fail before any email
     if send:
         _deliver(s, delivery, digest)
-    with db.connect(s.database_url) as conn:
-        if send:
+        with db.connect(s.database_url) as conn:
             db.save_digest(conn, "summary", digest.subject, digest.payload,
                            summarizer.label if summarizer else None,
                            usage.input_tokens, usage.output_tokens, fallbacks)
             # Everything in the window was considered; articles below the top-N cut were judged minor
             db.mark_sent(conn, [a["id"] for a in p.unsent])
+
+    # The Arabic copy comes after the English one is sent and marked, so it can never cancel them
+    arabic = None
+    if summarizer:
+        arabic = run_arabic(s, lambda: arabic_brief(summarizer, sections, lead, curiosity, p.cfg, s.timezone, errors),
+                            "summary", summarizer.label, send, errors)
+    with db.connect(s.database_url) as conn:      # last, so that it records the Arabic errors too
         db.finish_run(conn, run_id, p.new_articles, len(p.unsent), errors)
 
     log.info("Digest built [%s]: %d articles considered, %d in / %d out tokens, fallbacks=%s",
              summarizer.label if summarizer else "no LLM", len(p.unsent),
              usage.input_tokens, usage.output_tokens, fallbacks or "none")
-    return RunResult(digest, p.new_articles, len(p.unsent), usage, errors)
+    return RunResult(digest, p.new_articles, len(p.unsent), usage, errors, arabic)
 
 
 def run_update(s: Settings, send: bool = True) -> RunResult:
@@ -292,7 +352,7 @@ def run_update(s: Settings, send: bool = True) -> RunResult:
     if placements is not None:
         pairs = _resolve(pairs, placements)
 
-    digest, marked = None, []
+    digest, marked, items = None, [], []
     if len(pairs) >= MIN_UPDATE_STORIES:
         items = [UpdateItem(key, p.cfg.categories.get(key, key), st) for key, st in pairs]
         digest = build_update_digest(items, s.timezone)
@@ -303,16 +363,22 @@ def run_update(s: Settings, send: bool = True) -> RunResult:
     # Reconnect: the first connection sat idle during the LLM call (see run_digest)
     if send and digest:
         _deliver(s, delivery, digest)
-    with db.connect(s.database_url) as conn:
-        if send and digest:
+        with db.connect(s.database_url) as conn:
             db.save_digest(conn, "update", digest.subject, digest.payload, summarizer.label,
                            usage.input_tokens, usage.output_tokens, [])
             db.mark_sent(conn, marked)
+
+    # The Arabic copy comes after the English one is sent and marked, so it can never cancel them
+    arabic = None
+    if digest:
+        arabic = run_arabic(s, lambda: arabic_update(summarizer, items, p.cfg, s.timezone),
+                            "update", summarizer.label, send, p.errors)
+    with db.connect(s.database_url) as conn:      # last, so that it records the Arabic errors too
         db.finish_run(conn, run_id, p.new_articles, len(marked) if send else 0, p.errors)
 
     log.info("Update built [%s]: %d articles considered, %d stories shown, %d in / %d out tokens",
              summarizer.label, len(pool), len(pairs), usage.input_tokens, usage.output_tokens)
-    return RunResult(digest, p.new_articles, len(pool), usage, list(p.errors))
+    return RunResult(digest, p.new_articles, len(pool), usage, list(p.errors), arabic)
 
 
 def run_weekly(s: Settings, send: bool = True) -> RunResult:

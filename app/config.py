@@ -114,7 +114,7 @@ class SourcesConfig:
 
     def label(self, key: str, lang: str = "en") -> str:
         """Section name in the brief's language; the English label when no Arabic one is configured"""
-        return (self.labels_ar.get(key) if lang == "ar" else None) or self.categories[key]
+        return (self.labels_ar.get(key) if lang == "ar" else None) or self.categories.get(key, key)
 
 
 def load_sources(path: str) -> SourcesConfig:

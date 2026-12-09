@@ -189,3 +189,13 @@ sources:
 def test_shipped_sources_yaml_names_every_section_in_arabic():
     cfg = load_sources("config/sources.yaml")
     assert cfg.labels_ar.keys() == cfg.categories.keys()
+
+
+def test_label_of_an_unknown_category_is_its_key_in_either_language(tmp_path):
+    """A category removed from the config can still be on an article: the update path already tolerates that"""
+    cfg = load_sources(_write(tmp_path, """
+categories: {tech: "Tech"}
+sources:
+  - {name: A, category: tech, url: "https://a/rss"}
+"""))
+    assert cfg.label("removed", "ar") == "removed" and cfg.label("removed") == "removed"
