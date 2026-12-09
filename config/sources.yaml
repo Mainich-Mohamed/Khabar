@@ -6,6 +6,15 @@ categories:
   engineering: "Software Engineering"
   science: "Science & Engineering"
 
+# Section names in the Arabic brief. Keys must match categories above
+labels_ar:
+  geopolitics: "السياسة الدولية"
+  morocco: "المغرب"
+  economy: "الاقتصاد"
+  tech: "التكنولوجيا والذكاء الاصطناعي"
+  engineering: "هندسة البرمجيات"
+  science: "العلوم والهندسة"
+
 # What belongs in each category. The model uses these to place each story by its subject,
 # whichever feed reported it. A story goes where its main subject is; when two fit, where
 # its main consequence is. Keys must match categories above

@@ -20,6 +20,63 @@ UNSUBSCRIBE_URL = "https://unsubscribe.invalid/"
 UNSUBSCRIBE_TEXT = f"Unsubscribe: {UNSUBSCRIBE_URL}"
 COUNT_WORDS = {2: "Two", 3: "Three", 4: "Four", 5: "Five"}   # MIN_UPDATE_STORIES to MAX_UPDATE_STORIES
 
+MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "ماي", "يونيو",
+             "يوليوز", "غشت", "شتنبر", "أكتوبر", "نونبر", "دجنبر"]       # Moroccan names
+DAYS_AR = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]   # weekday() order
+
+COPY = {
+    "en": {
+        "edition": {("Morning", "brief"): "Morning brief", ("Afternoon", "brief"): "Afternoon brief",
+                    ("Evening", "brief"): "Evening brief", ("Morning", "update"): "Morning update",
+                    ("Afternoon", "update"): "Afternoon update", ("Evening", "update"): "Evening update"},
+        "top_story": "TOP STORY",
+        "update_tag": "Update",
+        "earlier": "Earlier:",
+        "single_source": "single source",
+        "headlines_only": "Summaries unavailable for this run — headlines only.",
+        "nothing_new": "Nothing new since the last digest.",
+        "did_you_know": "Did you know?",
+        "learn_more": "Learn more",
+        "general_knowledge": "From general knowledge, not from today's news",
+        "ai_note": "AI-generated from the linked articles. Check the source before relying on a detail.",
+        "why": "You're getting this because you subscribed to Khabar.",
+        "unsubscribe": "Unsubscribe",
+        "update_intro": {2: "Two things since this morning.", 3: "Three things since this morning.",
+                         4: "Four things since this morning.", 5: "Five things since this morning."},
+        "full_brief_tonight": "The full brief comes this evening.",
+    },
+    "ar": {
+        "edition": {("Morning", "brief"): "ملخص الصباح", ("Afternoon", "brief"): "ملخص بعد الظهر",
+                    ("Evening", "brief"): "ملخص المساء", ("Morning", "update"): "مستجدّات الصباح",
+                    ("Afternoon", "update"): "مستجدّات بعد الظهر", ("Evening", "update"): "مستجدّات المساء"},
+        "top_story": "الخبر الأبرز",
+        "update_tag": "تحديث",
+        "earlier": "الخبر السابق:",
+        "single_source": "مصدر واحد",
+        "headlines_only": "تعذّر تلخيص هذا القسم هذه المرة، فإليك العناوين كما نشرتها مصادرها.",
+        "nothing_new": "لا جديد منذ الملخص الأخير.",
+        "did_you_know": "هل تعلم؟",
+        "learn_more": "المزيد على ويكيبيديا",
+        "general_knowledge": "من الثقافة العامة، لا من أخبار اليوم",
+        "ai_note": "يكتب الذكاء الاصطناعي هذه الملخصات من المقالات المرفقة روابطها، "
+                   "فارجع إلى المصدر قبل أن تعتمد على أي تفصيل.",
+        "why": "تصلك هذه الرسالة لأنك اشتركت في ملخصاتنا.",
+        "unsubscribe": "إلغاء الاشتراك",
+        "update_intro": {2: "خبران جديدان منذ الصباح.", 3: "ثلاثة أخبار جديدة منذ الصباح.",
+                         4: "أربعة أخبار جديدة منذ الصباح.", 5: "خمسة أخبار جديدة منذ الصباح."},
+        "full_brief_tonight": "يصلك الملخص الكامل مساء اليوم.",
+    },
+}
+
+
+def stories_ar(n: int) -> str:
+    """Arabic counted noun: 1 and 2 have their own forms, 3-10 take the plural, 11 and up the singular"""
+    if n == 1:
+        return "خبر واحد"
+    if n == 2:
+        return "خبران"
+    return f"{n} أخبار" if 3 <= n <= 10 else f"{n} خبرًا"
+
 DARK_CSS = """@media (prefers-color-scheme: dark) {
   .canvas, .paper, .paper td { background-color:#06120f !important; }
   .aside, .aside td { background-color:#14241f !important; }

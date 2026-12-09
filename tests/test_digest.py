@@ -2,9 +2,9 @@ from datetime import datetime
 
 import pytest
 
-from app.digest import (UNSUBSCRIBE_TEXT, UNSUBSCRIBE_URL, Lead, Section, UpdateItem, WeeklySection,
-                        build_headlines, build_summary_digest, build_update_digest, build_weekly_digest,
-                        personalize, slot_label)
+from app.digest import (COPY, DAYS_AR, MONTHS_AR, UNSUBSCRIBE_TEXT, UNSUBSCRIBE_URL, Lead, Section, UpdateItem,
+                        WeeklySection, build_headlines, build_summary_digest, build_update_digest,
+                        build_weekly_digest, personalize, slot_label, stories_ar)
 from app.llm import Analysis, Curiosity, Overview, Story
 
 TZ = "Africa/Casablanca"
@@ -309,3 +309,23 @@ def test_personalize_puts_in_the_recipients_link_and_leaves_no_placeholder():
     assert f"Unsubscribe: {url}" in p.text
     assert UNSUBSCRIBE_URL not in p.html and UNSUBSCRIBE_URL not in p.text
     assert UNSUBSCRIBE_URL in d.html    # the shared digest stays as it was for the next recipient
+
+
+# --------------------------------------------------------------------------- Arabic strings
+def test_copy_has_the_same_keys_in_both_languages():
+    """A missing Arabic string must fail here, not in a live send"""
+    assert COPY["ar"].keys() == COPY["en"].keys()
+    for key in ("edition", "update_intro"):
+        assert COPY["ar"][key].keys() == COPY["en"][key].keys(), key
+
+
+def test_arabic_calendar_names():
+    assert len(MONTHS_AR) == 12 and MONTHS_AR[11] == "دجنبر"
+    assert DAYS_AR[datetime(2026, 12, 9).weekday()] == "الأربعاء"
+
+
+@pytest.mark.parametrize("n, expected", [
+    (1, "خبر واحد"), (2, "خبران"), (3, "3 أخبار"), (10, "10 أخبار"), (11, "11 خبرًا"), (25, "25 خبرًا"),
+])
+def test_stories_ar(n, expected):
+    assert stories_ar(n) == expected
