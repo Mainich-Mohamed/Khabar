@@ -100,7 +100,7 @@ def test_auth_error_is_not_retried():
     with pytest.raises(RuntimeError, match="App Password"):
         make().send("s", "h", "t")
     assert len(FakeSMTP.instances) == 1
-
+  
 
 def test_mailer_needs_no_email_to():
     emailer.Mailer("h", 587, "u", "pw")          # the signup service has no EMAIL_TO

@@ -100,6 +100,7 @@ class SourcesConfig:
     categories: dict[str, str]   # key -> display label, in digest order
     sources: list[Source]
     descriptions: dict[str, str] = field(default_factory=dict)   # key -> what belongs there (story placement)
+    labels_ar: dict[str, str] = field(default_factory=dict)      # key -> section name in the Arabic brief
 
     def weight(self, source_name: str) -> float:
         for s in self.sources:
@@ -110,6 +111,10 @@ class SourcesConfig:
     def description(self, key: str) -> str:
         """What belongs in a category; the label alone when no description is configured"""
         return self.descriptions.get(key) or self.categories[key]
+
+    def label(self, key: str, lang: str = "en") -> str:
+        """Section name in the brief's language; the English label when no Arabic one is configured"""
+        return (self.labels_ar.get(key) if lang == "ar" else None) or self.categories.get(key, key)
 
 
 def load_sources(path: str) -> SourcesConfig:
@@ -124,7 +129,11 @@ def load_sources(path: str) -> SourcesConfig:
     stray = descriptions.keys() - categories.keys()
     if stray:
         raise ValueError(f"sources.yaml describes undeclared categories: {stray}")
-    return SourcesConfig(categories=categories, sources=sources, descriptions=descriptions)
+    labels_ar = dict(raw.get("labels_ar") or {})
+    stray = labels_ar.keys() - categories.keys()
+    if stray:
+        raise ValueError(f"sources.yaml names undeclared categories in labels_ar: {stray}")
+    return SourcesConfig(categories=categories, sources=sources, descriptions=descriptions, labels_ar=labels_ar)
 
 @dataclass(frozen=True)
 class ApiSettings:

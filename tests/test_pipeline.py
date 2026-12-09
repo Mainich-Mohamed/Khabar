@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import pipeline
-from app.digest import Section
+from app.digest import Lead, Section
 from app.llm import Analysis, Curiosity, LLMError, Overview, Placement, QuotaExhausted, Story, Usage
 from app.pipeline import (Prepared, apply_arrangement, arrange_sections, front_page, rank, run_digest,
                           summarize_sections)
@@ -84,6 +84,21 @@ class FakeSummarizer:
         if isinstance(self.curio, Exception):
             raise self.curio
         return Curiosity("Fact", "Text", "Topic"), Usage(1, 1)
+
+    ar_error = None          # an exception to raise from rewrite_arabic()
+    ar_curio_error = None    # an exception to raise from rewrite_curiosity_arabic()
+
+    def rewrite_arabic(self, stories):
+        self.calls.append("rewrite_arabic")
+        if isinstance(self.ar_error, Exception):
+            raise self.ar_error
+        return [replace(st, title=f"AR {st.title}", summary=f"AR {st.summary}") for st in stories], Usage(7, 3)
+
+    def rewrite_curiosity_arabic(self, item):
+        self.calls.append("rewrite_curiosity_arabic")
+        if isinstance(self.ar_curio_error, Exception):
+            raise self.ar_curio_error
+        return Curiosity(f"AR {item.title}", "AR text", "عسل", lang="ar"), Usage(2, 1)
 
 
 def prepared(sources_cfg, article, cats=("geopolitics", "tech")) -> Prepared:
@@ -338,18 +353,34 @@ class FakeConn:
 
 @pytest.fixture
 def wired(monkeypatch, sources_cfg, article, settings):
-    fake_db = FakeDB()
+    cfg = replace(sources_cfg, labels_ar={"geopolitics": "السياسة الدولية", "tech": "التكنولوجيا"})
+    fake_db, saved, finished, ar_subs = FakeDB(), [], [], []
     fake_db.connect = lambda url: FakeConn()
+    fake_db.fetch_active_subscribers = lambda conn, lang: ar_subs if lang == "ar" else []
+
+    def save_digest(conn, *args):
+        fake_db.calls.append("save_digest")
+        saved.append(args)                              # kind, subject, payload, model, in, out, fallbacks[, lang]
+        return 1
+
+    def finish_run(conn, run_id, new, sent_count, errors):
+        fake_db.calls.append("finish_run")
+        finished.append(list(errors))
+
+    fake_db.save_digest, fake_db.finish_run = save_digest, finish_run
     monkeypatch.setattr(pipeline, "db", fake_db)
     unsent = [article(i) for i in range(1, 4)]
     monkeypatch.setattr(pipeline, "prepare", lambda conn, s, cap: Prepared(
-        sources_cfg, unsent, {"geopolitics": unsent}, new_articles=3, errors=["Feed X: down"]))
-    monkeypatch.setattr(pipeline, "_summarizer_or_none", lambda s: FakeSummarizer({"Geopolitics": None}))
-    sent = []
-    monkeypatch.setattr(pipeline, "make_delivery", lambda s: SimpleNamespace(lang="en"))
+        cfg, unsent, {"geopolitics": unsent}, new_articles=3, errors=["Feed X: down"]))
+    z = FakeSummarizer({"Geopolitics": None})
+    monkeypatch.setattr(pipeline, "_summarizer_or_none", lambda s: z)
+    sent, langs = [], []
+    monkeypatch.setattr(pipeline, "make_delivery", lambda s, lang="en": SimpleNamespace(lang=lang))
     monkeypatch.setattr(pipeline, "send_to_subscribers",
-                        lambda delivery, digest, subscribers: sent.append((digest.subject, subscribers)) or 1)
-    return SimpleNamespace(db=fake_db, sent=sent, settings=settings)
+                        lambda delivery, digest, subscribers: (sent.append((digest.subject, subscribers)),
+                                                               langs.append(delivery.lang)) and 1)
+    return SimpleNamespace(db=fake_db, sent=sent, langs=langs, saved=saved, finished=finished, ar_subs=ar_subs,
+                           z=z, settings=settings)
 
 
 def test_run_digest_send(wired):
@@ -364,7 +395,7 @@ def test_run_digest_uses_a_fresh_connection_for_the_writes(wired):
     connects = []
     wired.db.connect = lambda url: connects.append(url) or FakeConn()
     run_digest(wired.settings, send=True)
-    assert len(connects) == 3          # prepare, the subscriber list, the writes
+    assert len(connects) == 5          # prepare, the subscriber list, the writes, the Arabic check, finish_run
 
 
 def test_run_digest_fails_before_sending_when_reconnect_fails(wired):
@@ -385,8 +416,9 @@ def test_run_digest_fails_before_sending_when_reconnect_fails(wired):
 def test_run_digest_sends_to_the_active_english_subscribers(wired):
     asked = []
     wired.db.fetch_active_subscribers = lambda conn, lang: asked.append(lang) or [{"id": 1, "email": "a@x.com"}]
+    wired.ar_subs.clear()
     run_digest(wired.settings, send=True)
-    assert asked == ["en"] and wired.sent[0][1] == [{"id": 1, "email": "a@x.com"}]
+    assert asked[0] == "en" and wired.sent[0][1] == [{"id": 1, "email": "a@x.com"}]
 
 
 def test_run_digest_marks_nothing_when_delivery_fails(wired, monkeypatch):
@@ -424,7 +456,111 @@ def test_run_digest_arranges_before_picking_the_lead(wired, monkeypatch):
     z = FakeSummarizer({"Geopolitics": [status_story("G1"), status_story("G2")]})
     monkeypatch.setattr(pipeline, "_summarizer_or_none", lambda s: z)
     run_digest(wired.settings, send=False)
-    assert z.calls == ["Geopolitics", "arrange", "lead", "curiosity"]
+    assert z.calls[:4] == ["Geopolitics", "arrange", "lead", "curiosity"]    # the Arabic calls come after
+
+
+# --------------------------------------------------------------------------- the Arabic copy of the digest
+ARABIC_SUBSCRIBER = [{"id": 9, "email": "ar@x.com"}]
+
+
+def test_run_digest_builds_no_arabic_without_arabic_subscribers(wired):
+    r = run_digest(wired.settings, send=True)
+    assert r.arabic is None and wired.langs == ["en"]
+    assert "rewrite_arabic" not in wired.z.calls and "rewrite_curiosity_arabic" not in wired.z.calls
+    assert [args[7:] for args in wired.saved] == [()]                # only the English digest, default language
+
+
+def test_run_digest_sends_the_arabic_copy_to_arabic_subscribers(wired):
+    wired.ar_subs.extend(ARABIC_SUBSCRIBER)
+    r = run_digest(wired.settings, send=True)
+    assert wired.langs == ["en", "ar"] and wired.sent[1][1] == ARABIC_SUBSCRIBER
+    assert wired.sent[1][0] == "🗞 AR Geopolitics story" and r.arabic.subject == wired.sent[1][0]
+    assert 'lang="ar"' in r.arabic.html and "السياسة الدولية" in r.arabic.html
+    kind, subject, payload, model, tokens_in, tokens_out, fallbacks, lang = wired.saved[1]
+    assert (kind, lang, tokens_in, tokens_out) == ("summary", "ar", 9, 4)     # rewrite 7/3 + curiosity 2/1
+    assert payload["lead"]["title"] == "AR Geopolitics story" and payload["curiosity"]["topic"] == "عسل"
+    assert "ar.wikipedia.org" in payload["curiosity"]["url"]
+    assert wired.saved[0][1] != subject and len(wired.saved[0]) == 7          # the English one is untouched
+
+
+def test_run_digest_sends_and_marks_english_before_the_arabic_phase_starts(wired, monkeypatch):
+    events = []
+    wired.ar_subs.extend(ARABIC_SUBSCRIBER)
+    wired.db.mark_sent = lambda conn, ids: events.append("mark_sent")
+    monkeypatch.setattr(pipeline, "send_to_subscribers",
+                        lambda delivery, digest, subscribers: events.append(f"send {delivery.lang}") or 1)
+    original = wired.z.rewrite_arabic
+    wired.z.rewrite_arabic = lambda stories: events.append("rewrite") or original(stories)
+    run_digest(wired.settings, send=True)
+    assert events == ["send en", "mark_sent", "rewrite", "send ar"]
+
+
+def test_run_digest_survives_a_failed_arabic_rewrite(wired):
+    wired.ar_subs.extend(ARABIC_SUBSCRIBER)
+    wired.z.ar_error = LLMError("model returned nothing")
+    r = run_digest(wired.settings, send=True)
+    assert r.arabic is None and wired.langs == ["en"]                           # nothing Arabic went out
+    assert "mark_sent" in wired.db.calls and wired.db.calls[-1] == "finish_run"
+    assert "arabic summary: model returned nothing" in wired.finished[0] and r.errors == wired.finished[0]
+    assert len(wired.saved) == 1                                                # no Arabic row either
+
+
+def test_run_digest_survives_a_failed_arabic_send(wired, monkeypatch):
+    wired.ar_subs.extend(ARABIC_SUBSCRIBER)
+
+    def send(delivery, digest, subscribers):
+        if delivery.lang == "ar":
+            raise RuntimeError("Digest not delivered: all 1 send(s) failed")
+        wired.langs.append("en")
+        return 1
+
+    monkeypatch.setattr(pipeline, "send_to_subscribers", send)
+    r = run_digest(wired.settings, send=True)
+    assert r.arabic is None and "mark_sent" in wired.db.calls
+    assert "arabic summary: Digest not delivered: all 1 send(s) failed" in wired.finished[0]
+    assert len(wired.saved) == 1                                                # an unsent copy is not saved
+
+
+def test_run_digest_names_an_unexpected_arabic_error_by_type_only(wired):
+    wired.ar_subs.extend(ARABIC_SUBSCRIBER)
+    wired.z.ar_error = ValueError("postgresql://user:secret@host/db")
+    r = run_digest(wired.settings, send=True)
+    assert "arabic summary: ValueError" in r.errors
+    assert not any("secret" in e for e in r.errors)                              # the Actions logs are public
+
+
+def test_run_digest_leaves_out_a_failed_arabic_curiosity(wired):
+    wired.ar_subs.extend(ARABIC_SUBSCRIBER)
+    wired.z.ar_curio_error = LLMError("incomplete")
+    r = run_digest(wired.settings, send=True)
+    assert r.arabic is not None and wired.langs == ["en", "ar"]
+    assert "curiosity" not in wired.saved[1][2] and "هل تعلم" not in r.arabic.html
+    assert "arabic curiosity: incomplete" in r.errors
+
+
+def test_run_digest_preview_builds_the_arabic_copy_for_review_and_sends_nothing(wired):
+    r = run_digest(wired.settings, send=False)                                   # no Arabic subscriber needed
+    assert r.arabic is not None and 'dir="rtl"' in r.arabic.html
+    assert wired.sent == [] and wired.saved == []
+
+
+def test_arabic_brief_keeps_the_links_and_the_source_headlines(sources_cfg, article):
+    cfg = replace(sources_cfg, labels_ar={"geopolitics": "السياسة الدولية", "tech": "التكنولوجيا"})
+    story = Story(title="Rates rise", summary="The bank raised rates.", single_source=False, article_ids=[1, 2],
+                  sources=[{"name": "BBC", "url": "https://bbc.test/1"}, {"name": "DW", "url": "https://dw.test/2"}])
+    lead = Lead("tech", "Tech & AI", replace(story, title="Big news"))
+    sections = [Section("geopolitics", "Geopolitics", stories=[story]),
+                Section("tech", "Tech & AI", headlines=[{"title": "Raw headline", "url": "https://h.test/1",
+                                                          "source": "Wire"}])]
+    errors = []
+    digest, usage = pipeline.arabic_brief(FakeSummarizer({}), sections, lead, Curiosity("Fact", "T", "Topic"),
+                                          cfg, "Africa/Casablanca", errors)
+    assert errors == [] and (usage.input_tokens, usage.output_tokens) == (9, 4)
+    assert 'href="https://bbc.test/1"' in digest.html and 'href="https://dw.test/2"' in digest.html
+    assert "AR Rates rise" in digest.html and "AR Big news" in digest.html
+    assert "السياسة الدولية" in digest.html and "التكنولوجيا" in digest.html
+    assert "Raw headline" in digest.html                       # a headlines-only section stays as the sources wrote it
+    assert story.title == "Rates rise"                         # the English story is not modified
 
 
 # --------------------------------------------------------------------------- run_update
@@ -450,6 +586,31 @@ def test_run_update_sends_and_marks_only_shown_articles(updating):
     assert updating.wired.db.calls[-2:] == ["save_digest", "finish_run"]
 
 
+def test_run_update_sends_the_arabic_update_after_the_english_one(updating):
+    updating.wired.ar_subs.extend(ARABIC_SUBSCRIBER)
+    updating.z.highs = [hl("A", [1]), hl("B", [2])]
+    r = pipeline.run_update(updating.wired.settings, send=True)
+    assert updating.wired.langs == ["en", "ar"] and updating.marked == [[1, 2]]
+    assert r.arabic.subject == "⚡ AR A" and "AR B" in r.arabic.html and "السياسة الدولية" in r.arabic.html
+    assert updating.wired.saved[1][0] == "update" and updating.wired.saved[1][7] == "ar"
+
+
+def test_run_update_survives_a_failed_arabic_rewrite(updating):
+    updating.wired.ar_subs.extend(ARABIC_SUBSCRIBER)
+    updating.z.highs = [hl("A", [1]), hl("B", [2])]
+    updating.z.ar_error = LLMError("cut off")
+    r = pipeline.run_update(updating.wired.settings, send=True)
+    assert r.arabic is None and updating.marked == [[1, 2]] and updating.wired.langs == ["en"]
+    assert "arabic update: cut off" in updating.wired.finished[0]
+
+
+def test_run_update_builds_no_arabic_when_no_update_is_sent(updating):
+    updating.wired.ar_subs.extend(ARABIC_SUBSCRIBER)
+    updating.z.highs = [hl("Only one", [1])]
+    r = pipeline.run_update(updating.wired.settings, send=True)
+    assert r.digest is None and r.arabic is None and "rewrite_arabic" not in updating.z.calls
+
+
 def test_run_update_too_few_stories_sends_nothing(updating):
     updating.z.highs = [hl("Only one", [1]), hl("Repeat", [2], "repeat")]
     r = pipeline.run_update(updating.wired.settings, send=True)
@@ -471,7 +632,7 @@ def test_run_update_section_follows_the_arrange_answer(updating):
     updating.z.placements = [Placement("tech"), Placement("geopolitics")]
     r = pipeline.run_update(updating.wired.settings, send=False)
     assert "TECH &amp; AI" in r.digest.html and "GEOPOLITICS" in r.digest.html
-    assert updating.z.calls == ["highlights", "arrange"]
+    assert updating.z.calls[:2] == ["highlights", "arrange"]       # the Arabic call comes after
 
 
 def test_run_update_merge_below_minimum_sends_nothing(updating):

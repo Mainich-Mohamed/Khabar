@@ -28,3 +28,11 @@ def test_already_subscribed_offers_unsubscribe_but_no_confirm_button():
 def test_unknown_language_is_an_error():
     with pytest.raises(KeyError):
         confirmation_email("fr", URL)
+
+
+def test_arabic_email_no_longer_says_the_arabic_brief_is_coming():
+    mail = confirmation_email("ar", "https://api.test/confirm?token=abc&lang=ar")
+    for text in (mail.html, mail.text):
+        assert "قائمة الانتظار" not in text and "قريبًا" not in text
+        assert "ثلاثة ملخصات قصيرة كل يوم بالعربية" in text
+        assert "تحليل الأحد فسنرسله إليك حين يتوفر بالعربية" in text      # the Sunday analysis is not in Arabic yet

@@ -214,3 +214,8 @@ def test_client_ip_falls_back_to_the_connection_without_the_header():
     from starlette.requests import Request
     req = Request({"type": "http", "headers": [], "client": ("10.0.0.5", 1234)})
     assert api.client_ip(req) == "10.0.0.5"
+
+
+def test_arabic_pages_no_longer_talk_about_a_waiting_list():
+    assert not any("قائمة الانتظار" in text or "قريبًا" in text for text in api.PAGES["ar"].values())
+    assert api.PAGES["ar"]["confirmed_body"] == "يصلك أول ملخص في الموعد القادم"

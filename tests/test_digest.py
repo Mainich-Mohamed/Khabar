@@ -2,9 +2,9 @@ from datetime import datetime
 
 import pytest
 
-from app.digest import (UNSUBSCRIBE_TEXT, UNSUBSCRIBE_URL, Lead, Section, UpdateItem, WeeklySection,
-                        build_headlines, build_summary_digest, build_update_digest, build_weekly_digest,
-                        personalize, slot_label)
+from app.digest import (COPY, DAYS_AR, MONTHS_AR, UNSUBSCRIBE_TEXT, UNSUBSCRIBE_URL, Lead, Section, UpdateItem,
+                        WeeklySection, build_headlines, build_summary_digest, build_update_digest,
+                        build_weekly_digest, personalize, slot_label, stories_ar)
 from app.llm import Analysis, Curiosity, Overview, Story
 
 TZ = "Africa/Casablanca"
@@ -309,3 +309,90 @@ def test_personalize_puts_in_the_recipients_link_and_leaves_no_placeholder():
     assert f"Unsubscribe: {url}" in p.text
     assert UNSUBSCRIBE_URL not in p.html and UNSUBSCRIBE_URL not in p.text
     assert UNSUBSCRIBE_URL in d.html    # the shared digest stays as it was for the next recipient
+
+
+# --------------------------------------------------------------------------- Arabic strings
+def test_copy_has_the_same_keys_in_both_languages():
+    """A missing Arabic string must fail here, not in a live send"""
+    assert COPY["ar"].keys() == COPY["en"].keys()
+    for key in ("edition", "update_intro"):
+        assert COPY["ar"][key].keys() == COPY["en"][key].keys(), key
+
+
+def test_arabic_calendar_names():
+    assert len(MONTHS_AR) == 12 and MONTHS_AR[11] == "دجنبر"
+    assert DAYS_AR[datetime(2026, 12, 9).weekday()] == "الأربعاء"
+
+
+@pytest.mark.parametrize("n, expected", [
+    (1, "خبر واحد"), (2, "خبران"), (3, "3 أخبار"), (10, "10 أخبار"), (11, "11 خبرًا"), (25, "25 خبرًا"),
+])
+def test_stories_ar(n, expected):
+    assert stories_ar(n) == expected
+
+
+# --------------------------------------------------------------------------- Arabic rendering
+def arabic_brief():
+    updated = story("خبر محدّث", "ارتفعت الفائدة.")
+    updated.status, updated.previous_title = "update", "الخبر القديم"
+    sections = [Section("economy", "الاقتصاد", stories=[story("ترتفع الفائدة", "رفع البنك الفائدة."), updated]),
+                Section("tech", "التكنولوجيا", headlines=[headline(1, "عنوان", "Wire", "tech")])]
+    lead = Lead("economy", "الاقتصاد", story("خبر كبير", "ملخص الخبر الكبير."))
+    curiosity = Curiosity("معلومة", "العسل لا يفسد.", "Honey")
+    return build_summary_digest(sections, TZ, lead=lead, curiosity=curiosity, lang="ar")
+
+
+def test_arabic_brief_is_right_to_left():
+    html = arabic_brief().html
+    assert '<html lang="ar" dir="rtl">' in html and '<body class="canvas" dir="rtl"' in html
+    assert 'dir="rtl" align="right"' in html            # every band's cell
+    assert 'dir="ltr">' in html                         # the wordmark stays left to right
+
+
+def test_arabic_brief_uses_arabic_labels_only():
+    d = arabic_brief()
+    for label in ("الخبر الأبرز", "تحديث", "الخبر السابق:", "هل تعلم؟",
+                  "المزيد على ويكيبيديا", "إلغاء الاشتراك", "تعذّر تلخيص هذا القسم"):
+        assert label in d.html, label
+    for english in ("TOP STORY", "Update", "Earlier", "Did you know", "Learn more", "Unsubscribe",
+                    "You're getting this"):
+        assert english not in d.html and english not in d.text, english
+    assert d.text.rstrip().endswith("إلغاء الاشتراك: " + UNSUBSCRIBE_URL)
+
+
+def test_arabic_brief_has_no_letter_spacing_and_a_taller_line():
+    html = arabic_brief().html
+    assert "letter-spacing" not in html                  # it breaks the joined Arabic letters
+    assert "line-height:1.7" in html and "line-height:1.5" in html   # body 1.5 + .2, title 1.3 + .2
+
+
+def test_arabic_brief_dates_and_counts_are_arabic():
+    d = build_summary_digest([Section("e", "الاقتصاد", stories=[story()])], TZ, lang="ar")
+    assert any(month in d.html for month in MONTHS_AR)
+    assert any(day in d.html for day in DAYS_AR)
+    assert "stories" not in d.html and "خبر واحد" in d.html
+    empty = build_summary_digest([], TZ, lang="ar")
+    assert empty.subject.endswith("لا جديد") and "لا جديد منذ الملخص الأخير." in empty.html
+
+
+def test_arabic_source_links_keep_their_urls_and_gap_on_the_left():
+    html = arabic_brief().html
+    assert 'href="https://bbc.test/1"' in html and 'href="https://dw.test/2"' in html
+    assert "padding:10px 0 10px 14px" in html and "padding:10px 14px 10px 0" not in html
+
+
+def test_arabic_update_digest():
+    items = [UpdateItem("economy", "الاقتصاد", story("أ")), UpdateItem("tech", "التكنولوجيا", story("ب")),
+             UpdateItem("morocco", "المغرب", story("ج"))]
+    d = build_update_digest(items, TZ, lang="ar")
+    assert "ثلاثة أخبار جديدة منذ الصباح." in d.html and "يصلك الملخص الكامل مساء اليوم." in d.html
+    assert "3 أخبار" in d.html and "letter-spacing" not in d.html
+    assert "things since" not in d.html and "Unsubscribe" not in d.text
+
+
+def test_english_digest_is_unchanged_by_the_language_parameter():
+    sections = [Section("economy", "Economy", stories=[story()])]
+    a = build_summary_digest(sections, TZ)
+    b = build_summary_digest(sections, TZ, lang="en")
+    assert a.html == b.html and a.text == b.text
+    assert '<html lang="en">' in a.html and "dir=" not in a.html.split("</head>")[1][:80]

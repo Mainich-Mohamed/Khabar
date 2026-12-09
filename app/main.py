@@ -76,18 +76,32 @@ def cmd_preview(s) -> int:
     print(f"\nSubject: {r.digest.subject}")
     print(f"Wrote preview.html — {r.considered} articles considered, "
           f"{r.usage.input_tokens} in / {r.usage.output_tokens} out tokens. Nothing sent or marked.")
+    _write_arabic_preview(r, "preview-ar.html")
     return 0
+
+
+def _write_arabic_preview(r, path: str) -> None:
+    if r.arabic is None:
+        print("No Arabic copy was built (see the log: the rewrite may have failed).")
+        return
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(r.arabic.html)
+    print(f"Subject (ar): {r.arabic.subject}\nWrote {path}.")
 
 
 def cmd_run(s) -> int:
     r = run_digest(s, send=True)
     print(f"Sent: {r.digest.subject}")
+    if r.arabic:
+        print(f"Sent (ar): {r.arabic.subject}")
     return 0
 
 
 def cmd_update(s) -> int:
     r = run_update(s, send=True)
     print(f"Sent: {r.digest.subject}" if r.digest else "No update sent: not enough news.")
+    if r.arabic:
+        print(f"Sent (ar): {r.arabic.subject}")
     return 0
 
 
@@ -101,6 +115,7 @@ def cmd_preview_update(s) -> int:
     print(f"\nSubject: {r.digest.subject}")
     print(f"Wrote preview-update.html — {r.considered} articles considered, "
           f"{r.usage.input_tokens} in / {r.usage.output_tokens} out tokens. Nothing sent or marked.")
+    _write_arabic_preview(r, "preview-update-ar.html")
     return 0
 
 

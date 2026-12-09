@@ -161,3 +161,41 @@ def test_shipped_sources_yaml_is_valid():
         assert 0 < s.weight <= 1, s.name
         assert s.lang in {"en", "fr", "ar"}, s.name
     assert cfg.descriptions.keys() == cfg.categories.keys(), "every shipped category needs a description"
+
+def test_load_sources_labels_ar_with_english_fallback(tmp_path):
+    path = _write(tmp_path, """
+categories: {tech: "Tech", world: "World"}
+labels_ar: {tech: "التكنولوجيا"}
+sources:
+  - {name: A, category: tech, url: "https://a/rss"}
+""")
+    cfg = load_sources(path)
+    assert cfg.label("tech", "ar") == "التكنولوجيا"
+    assert cfg.label("world", "ar") == "World"                 # no Arabic name: the English label
+    assert cfg.label("tech") == "Tech"
+
+
+def test_load_sources_rejects_labels_ar_of_undeclared_category(tmp_path):
+    path = _write(tmp_path, """
+categories: {tech: "Tech"}
+labels_ar: {ecnomy: "الاقتصاد"}
+sources:
+  - {name: A, category: tech, url: "https://a/rss"}
+""")
+    with pytest.raises(ValueError, match="ecnomy"):
+        load_sources(path)
+
+
+def test_shipped_sources_yaml_names_every_section_in_arabic():
+    cfg = load_sources("config/sources.yaml")
+    assert cfg.labels_ar.keys() == cfg.categories.keys()
+
+
+def test_label_of_an_unknown_category_is_its_key_in_either_language(tmp_path):
+    """A category removed from the config can still be on an article: the update path already tolerates that"""
+    cfg = load_sources(_write(tmp_path, """
+categories: {tech: "Tech"}
+sources:
+  - {name: A, category: tech, url: "https://a/rss"}
+"""))
+    assert cfg.label("removed", "ar") == "removed" and cfg.label("removed") == "removed"

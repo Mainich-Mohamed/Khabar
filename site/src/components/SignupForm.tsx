@@ -63,7 +63,6 @@ export function SignupForm({ id, tone = 'default' }: { id: string; tone?: 'defau
         <p className="text-lg font-semibold">{t.successTitle}</p>
         <p className="mt-1 text-muted">{t.successBody}</p>
         <p className="mt-2 text-muted">{t.sentTo} <bdi dir="ltr" className="font-medium text-ink">{email.trim()}</bdi></p>
-        {briefLang === 'ar' && <p className="mt-2 text-muted">{t.successArabic}</p>}
         <p className="mt-2 text-sm text-muted">{t.successNewest}</p>
         <button type="button" onClick={() => setStatus('idle')}
           className="mt-3 text-sm font-medium text-brand underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-brand">
@@ -89,7 +88,7 @@ export function SignupForm({ id, tone = 'default' }: { id: string; tone?: 'defau
         {fieldError && <p id={`${id}-error`} role="alert" className={`mt-1.5 text-sm ${onBand ? 'font-medium text-ink' : 'text-danger'}`}>{t.errors.invalid}</p>}
       </div>
 
-      <fieldset>
+      <fieldset aria-describedby={briefLang === 'ar' ? `${id}-ar-note` : undefined}>
         <legend className="text-sm font-medium">{t.briefLangLabel}</legend>
         <div className="mt-1.5 flex gap-2">
           {(['en', 'ar'] as const).map((code) => (
@@ -99,10 +98,11 @@ export function SignupForm({ id, tone = 'default' }: { id: string; tone?: 'defau
               <input type="radio" name="briefLang" value={code} checked={briefLang === code}
                 onChange={() => setBriefLang(code)} className="accent-brand" />
               <span lang={code}>{code === 'en' ? 'English' : 'العربية'}</span>
-              {code === 'ar' && <span className="whitespace-nowrap rounded-full bg-saffron/15 px-2 py-0.5 text-xs">{t.soon}</span>}
             </label>
           ))}
         </div>
+        {/* On the green band the muted grey would be too faint, as for the errors below */}
+        {briefLang === 'ar' && <p id={`${id}-ar-note`} className={`mt-2 text-sm ${onBand ? 'text-ink' : 'text-muted'}`}>{t.arabicNote}</p>}
       </fieldset>
 
       {/* Honeypot: hidden from people; a neutral name so autofill is less likely to fill it */}

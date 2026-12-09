@@ -18,7 +18,65 @@ _HEADLINE_LINK = f"color:{GREEN};text-decoration:underline"
 # so a copy that skips personalize(), like a preview, has a dead link and never someone else's
 UNSUBSCRIBE_URL = "https://unsubscribe.invalid/"
 UNSUBSCRIBE_TEXT = f"Unsubscribe: {UNSUBSCRIBE_URL}"
-COUNT_WORDS = {2: "Two", 3: "Three", 4: "Four", 5: "Five"}   # MIN_UPDATE_STORIES to MAX_UPDATE_STORIES
+
+MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "ماي", "يونيو",
+             "يوليوز", "غشت", "شتنبر", "أكتوبر", "نونبر", "دجنبر"]       # Moroccan names
+DAYS_AR = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]   # weekday() order
+
+COPY = {
+    "en": {
+        "edition": {("Morning", "brief"): "Morning brief", ("Afternoon", "brief"): "Afternoon brief",
+                    ("Evening", "brief"): "Evening brief", ("Morning", "update"): "Morning update",
+                    ("Afternoon", "update"): "Afternoon update", ("Evening", "update"): "Evening update"},
+        "top_story": "TOP STORY",
+        "update_tag": "Update",
+        "earlier": "Earlier:",
+        "single_source": "single source",
+        "headlines_only": "Summaries unavailable for this run — headlines only.",
+        "nothing_new": "Nothing new since the last digest.",
+        "nothing_new_subject": "nothing new",
+        "did_you_know": "Did you know?",
+        "learn_more": "Learn more",
+        "general_knowledge": "From general knowledge, not from today's news",
+        "ai_note": "AI-generated from the linked articles. Check the source before relying on a detail.",
+        "why": "You're getting this because you subscribed to Khabar.",
+        "unsubscribe": "Unsubscribe",
+        "update_intro": {2: "Two things since this morning.", 3: "Three things since this morning.",
+                         4: "Four things since this morning.", 5: "Five things since this morning."},
+        "full_brief_tonight": "The full brief comes this evening.",
+    },
+    "ar": {
+        "edition": {("Morning", "brief"): "ملخص الصباح", ("Afternoon", "brief"): "ملخص بعد الظهر",
+                    ("Evening", "brief"): "ملخص المساء", ("Morning", "update"): "مستجدّات الصباح",
+                    ("Afternoon", "update"): "مستجدّات بعد الظهر", ("Evening", "update"): "مستجدّات المساء"},
+        "top_story": "الخبر الأبرز",
+        "update_tag": "تحديث",
+        "earlier": "الخبر السابق:",
+        "single_source": "مصدر واحد",
+        "headlines_only": "تعذّر تلخيص هذا القسم هذه المرة، فإليك العناوين كما نشرتها مصادرها.",
+        "nothing_new": "لا جديد منذ الملخص الأخير.",
+        "nothing_new_subject": "لا جديد",
+        "did_you_know": "هل تعلم؟",
+        "learn_more": "المزيد على ويكيبيديا",
+        "general_knowledge": "من الثقافة العامة، لا من أخبار اليوم",
+        "ai_note": "يكتب الذكاء الاصطناعي هذه الملخصات من المقالات المرفقة روابطها، "
+                   "فارجع إلى المصدر قبل أن تعتمد على أي تفصيل.",
+        "why": "تصلك هذه الرسالة لأنك اشتركت في ملخصاتنا.",
+        "unsubscribe": "إلغاء الاشتراك",
+        "update_intro": {2: "خبران جديدان منذ الصباح.", 3: "ثلاثة أخبار جديدة منذ الصباح.",
+                         4: "أربعة أخبار جديدة منذ الصباح.", 5: "خمسة أخبار جديدة منذ الصباح."},
+        "full_brief_tonight": "يصلك الملخص الكامل مساء اليوم.",
+    },
+}
+
+
+def stories_ar(n: int) -> str:
+    """Arabic counted noun: 1 and 2 have their own forms, 3-10 take the plural, 11 and up the singular"""
+    if n == 1:
+        return "خبر واحد"
+    if n == 2:
+        return "خبران"
+    return f"{n} أخبار" if 3 <= n <= 10 else f"{n} خبرًا"
 
 DARK_CSS = """@media (prefers-color-scheme: dark) {
   .canvas, .paper, .paper td { background-color:#06120f !important; }
@@ -85,44 +143,86 @@ def slot_label(now: datetime) -> str:
     return "Evening"
 
 
-def _band(content: str, bg: str = PAPER, cls: str = "paper", padding: str = "0 28px") -> str:
+def _rtl(lang: str) -> bool:
+    return lang == "ar"
+
+
+def _caps(text: str, lang: str) -> str:
+    return text if _rtl(lang) else text.upper()      # Arabic has no capitals
+
+
+def _track(em: str, lang: str) -> str:
+    """Letter-spacing for small caps labels; none for Arabic, where it breaks the joined letters"""
+    return "" if _rtl(lang) else f";letter-spacing:{em}"
+
+
+def _lh(value: float, lang: str) -> str:
+    return f"{value + 0.2 if _rtl(lang) else value:g}"     # Arabic script needs more line height
+
+
+def _date(now: datetime, lang: str, long: bool = False) -> str:
+    if _rtl(lang):
+        day = f"{DAYS_AR[now.weekday()]} {now.day} {MONTHS_AR[now.month - 1]}"
+        return f"{day} {now.year}، {now:%H:%M}" if long else day
+    return f"{now:%A %d %B %Y, %H:%M}" if long else f"{now:%a %d %b}"
+
+
+def _count(n: int, lang: str) -> str:
+    return stories_ar(n) if _rtl(lang) else f"{n} stories"
+
+
+def _source_link(lang: str) -> str:
+    """The gap between two source links sits on the reading-order side: right in English, left in Arabic"""
+    return _SOURCE_LINK.replace("10px 14px 10px 0", "10px 0 10px 14px") if _rtl(lang) else _SOURCE_LINK
+
+
+def _unsubscribe_text(lang: str) -> str:
+    return f"{COPY[lang]['unsubscribe']}: {UNSUBSCRIBE_URL}"
+
+
+def _band(content: str, bg: str = PAPER, cls: str = "paper", padding: str = "0 28px", lang: str = "en") -> str:
     """One full-width coloured row holding a centred 600px column"""
+    attrs, align = (' dir="rtl" align="right"', ";text-align:right") if _rtl(lang) else ("", "")
     return (
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="{cls}" '
         f'bgcolor="{bg}" style="background-color:{bg}"><tr><td align="center">'
         '<!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0"><tr><td><![endif]-->'
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
-        f'style="max-width:600px"><tr><td style="padding:{padding};font-family:{FONT}">{content}</td></tr></table>'
+        f'style="max-width:600px"><tr><td{attrs} style="padding:{padding};font-family:{FONT}{align}">{content}</td></tr></table>'
         "<!--[if mso]></td></tr></table><![endif]--></td></tr></table>"
     )
 
 
-def _header(edition: str, detail: str) -> str:
+def _header(edition: str, detail: str, lang: str = "en") -> str:
+    ar = _rtl(lang)
+    direction = ' dir="rtl"' if ar else ""   # mirrors the two cells: wordmark right, edition left
     marks = (
         f'<img class="light-only" src="{MARKS}/mark-light.png" width="30" height="30" alt="" '
         'style="vertical-align:-7px;margin-right:8px">'
         f'<img class="dark-only" src="{MARKS}/mark-dark.png" width="30" height="30" alt="" '
         'style="display:none;vertical-align:-7px;margin-right:8px">'
     )
+    wordmark = f'<span dir="ltr">{marks}khabar</span>' if ar else f"{marks}khabar"   # the wordmark stays left to right
     return _band(
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
-        f'<td class="ink" style="font-size:25px;font-weight:700;color:{INK}">{marks}khabar</td>'
-        f'<td class="muted" align="right" style="font-size:13px;color:{MUTED}">{escape(edition)}'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"{direction}><tr>'
+        f'<td class="ink" style="font-size:25px;font-weight:700;color:{INK}">{wordmark}</td>'
+        f'<td class="muted" align="{"left" if ar else "right"}" style="font-size:13px;color:{MUTED}">{escape(edition)}'
         f'<br><span style="font-size:12px">{escape(detail)}</span></td>'
         "</tr></table>",
-        padding="22px 28px 16px",
+        padding="22px 28px 16px", lang=lang,
     )
 
 
-def _page(title: str, teaser: str, bands: list[str]) -> str:
+def _page(title: str, teaser: str, bands: list[str], lang: str = "en") -> str:
     hidden = (f'<div style="display:none;max-height:0;overflow:hidden;mso-hide:all">{escape(teaser)}</div>'
               if teaser else "")   # shown by inboxes after the subject, hidden in the email itself
+    direction = ' dir="rtl"' if _rtl(lang) else ""   # also on <body>: Gmail drops attributes of <html>
     return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f'<!doctype html><html lang="{lang}"{direction}><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">'
         f"<title>{escape(title)}</title><style>{DARK_CSS}</style></head>"
-        f'<body class="canvas" style="margin:0;padding:0;background-color:{PAPER}">{hidden}{"".join(bands)}</body></html>'
+        f'<body class="canvas"{direction} style="margin:0;padding:0;background-color:{PAPER}">{hidden}{"".join(bands)}</body></html>'
     )
 
 
@@ -130,29 +230,31 @@ def _link(url: str, text: str, style: str) -> str:
     return f'<a href="{escape(url, quote=True)}" style="{style}">{escape(text)}</a>'
 
 
-def _sources(st: Story, color: str = GREEN) -> str:
-    return "".join(_link(s["url"], s["name"], f"color:{color};{_SOURCE_LINK}") for s in st.sources)
+def _sources(st: Story, color: str = GREEN, lang: str = "en") -> str:
+    return "".join(_link(s["url"], s["name"], f"color:{color};{_source_link(lang)}") for s in st.sources)
 
 
-def _section_head(label: str) -> str:
-    return (f'<div class="ink" style="font-size:13px;font-weight:700;letter-spacing:.06em;color:{INK};'
+def _section_head(label: str, lang: str = "en") -> str:
+    return (f'<div class="ink" style="font-size:13px;font-weight:700{_track(".06em", lang)};color:{INK};'
             f'padding-bottom:12px"><span style="color:{AMBER};font-size:11px">&#9679;</span>&nbsp; {escape(label)}</div>')
 
 
-def _story(st: Story) -> str:
+def _story(st: Story, lang: str = "en") -> str:
     """Title, summary and source links; shared by the full brief and the update"""
+    c = COPY[lang]
+    gap = "margin-left:6px" if _rtl(lang) else "margin-right:6px"
     is_update = st.status == "update" and st.previous_title
-    tag = (f'<span class="tagc" style="color:{GREEN};font-size:13px;margin-right:6px">Update</span>'
+    tag = (f'<span class="tagc" style="color:{GREEN};font-size:13px;{gap}">{c["update_tag"]}</span>'
            if is_update else "")
     earlier = (f'<div class="muted" style="font-size:13px;color:{MUTED};padding-top:3px">'
-               f"Earlier: {escape(st.previous_title)}</div>" if is_update else "")
-    flag = (f'<span class="muted" style="color:{MUTED};font-size:12px">single source</span>'
+               f'{c["earlier"]} {escape(st.previous_title)}</div>' if is_update else "")
+    flag = (f'<span class="muted" style="color:{MUTED};font-size:12px">{c["single_source"]}</span>'
             if st.single_source else "")
     return (
-        f'<div class="ink" style="font-size:18px;font-weight:700;line-height:1.3;color:{INK}">{tag}{escape(st.title)}</div>'
+        f'<div class="ink" style="font-size:18px;font-weight:700;line-height:{_lh(1.3, lang)};color:{INK}">{tag}{escape(st.title)}</div>'
         f"{earlier}"
-        f'<div class="ink" style="font-size:16px;line-height:1.5;color:{INK};padding-top:5px">{escape(st.summary)}</div>'
-        f'<div class="link" style="font-size:13px">{_sources(st)}{flag}</div>'
+        f'<div class="ink" style="font-size:16px;line-height:{_lh(1.5, lang)};color:{INK};padding-top:5px">{escape(st.summary)}</div>'
+        f'<div class="link" style="font-size:13px">{_sources(st, lang=lang)}{flag}</div>'
     )
 
 
@@ -160,22 +262,24 @@ def _rule() -> str:
     return f'<div class="rule" style="border-top:1px solid {RULE};font-size:0;line-height:0;margin-bottom:14px">&nbsp;</div>'
 
 
-def _footer(*lines: str) -> str:
-    text = "".join(f'<div class="muted" style="font-size:12px;line-height:1.5;color:{MUTED}">{escape(x)}</div>'
+def _footer(*lines: str, lang: str = "en") -> str:
+    text = "".join(f'<div class="muted" style="font-size:12px;line-height:{_lh(1.5, lang)};color:{MUTED}">{escape(x)}</div>'
                    for x in lines)
-    unsubscribe = (f'<div class="muted" style="font-size:12px;line-height:1.5;color:{MUTED};padding-top:8px">'
-                   "You're getting this because you subscribed to Khabar. "
-                   f'{_link(UNSUBSCRIBE_URL, "Unsubscribe", "color:inherit;text-decoration:underline")}</div>')
-    return _band(_rule() + text + unsubscribe, padding="24px 28px 32px")
+    c = COPY[lang]
+    unsubscribe = (f'<div class="muted" style="font-size:12px;line-height:{_lh(1.5, lang)};color:{MUTED};padding-top:8px">'
+                   f'{c["why"]} '
+                   f'{_link(UNSUBSCRIBE_URL, c["unsubscribe"], "color:inherit;text-decoration:underline")}</div>')
+    return _band(_rule() + text + unsubscribe, padding="24px 28px 32px", lang=lang)
 
 
-def _update_item(n: int, it: UpdateItem) -> str:
+def _update_item(n: int, it: UpdateItem, lang: str = "en") -> str:
+    direction = ' dir="rtl"' if _rtl(lang) else ""   # the number column goes to the right
     return (
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"{direction}><tr>'
         f'<td class="num" width="8%" valign="top" style="font-size:22px;font-weight:700;line-height:1.2;color:{GREEN}">{n}</td>'
         '<td valign="top" style="padding-bottom:6px">'
-        f'<div class="muted" style="font-size:12px;font-weight:700;letter-spacing:.08em;color:{MUTED};padding-bottom:3px">'
-        f"{escape(it.label.upper())}</div>{_story(it.story)}</td></tr></table>"
+        f'<div class="muted" style="font-size:12px;font-weight:700{_track(".08em", lang)};color:{MUTED};padding-bottom:3px">'
+        f"{escape(_caps(it.label, lang))}</div>{_story(it.story, lang)}</td></tr></table>"
     )
 
 
@@ -202,9 +306,12 @@ def _analysis(sec: WeeklySection) -> str:
 
 
 def build_summary_digest(sections: list[Section], tz: str, fallback_note: bool = True,
-                         lead: Lead | None = None, curiosity: Curiosity | None = None) -> Digest:
+                         lead: Lead | None = None, curiosity: Curiosity | None = None,
+                         lang: str = "en") -> Digest:
+    c = COPY[lang]
     now = datetime.now(ZoneInfo(tz))
     slot = slot_label(now)
+    edition = c["edition"][(slot, "brief")]
     recorded = [s for s in sections if s.count() or s.dropped]   # payload also keeps repeat-only sections
     sections = [s for s in sections if s.count()]
     total = sum(s.count() for s in sections) + (1 if lead else 0)
@@ -213,83 +320,83 @@ def build_summary_digest(sections: list[Section], tz: str, fallback_note: bool =
     if top:
         subject = f"🗞 {top}"
     else:
-        subject = f"🗞 {slot} brief · {now:%a %d %b} — " + (f"{total} stories" if total else "nothing new")
+        subject = f"🗞 {edition} · {_date(now, lang)} — " + (_count(total, lang) if total else c["nothing_new_subject"])
     # Preview text: the first story of the next sections, shown by inboxes after the subject
     teaser = " · ".join([s.stories[0].title for s in sections if s.stories and s.stories[0].title != top][:3])
 
-    bands = [_header(f"{slot} brief", f"{now:%a %d %b} · {total} stories")]
-    t = [f"{slot} brief — {now:%A %d %B %Y, %H:%M}", ""]
+    bands = [_header(edition, f"{_date(now, lang)} · {_count(total, lang)}", lang)]
+    t = [f"{edition} — {_date(now, lang, long=True)}", ""]
 
     if not sections and not lead:
         bands.append(_band(f'<div class="ink" style="font-size:16px;color:{INK};padding:16px 0">'
-                           "Nothing new since the last digest.</div>"))
-        t.append("Nothing new since the last digest.")
+                           f'{c["nothing_new"]}</div>', lang=lang))
+        t.append(c["nothing_new"])
 
     if lead:
         st = lead.story
-        body = f"color:{ON_GREEN};font-size:16px;line-height:1.55;padding-top:10px"
+        body = f"color:{ON_GREEN};font-size:16px;line-height:{_lh(1.55, lang)};padding-top:10px"
         bands.append(_band(
-            f'<div style="color:{KICKER};font-size:12px;font-weight:700;letter-spacing:.08em">'
-            f"TOP STORY · {escape(lead.label.upper())}</div>"
-            f'<div style="color:{ON_GREEN};font-size:25px;font-weight:700;line-height:1.22;padding-top:8px">'
+            f'<div style="color:{KICKER};font-size:12px;font-weight:700{_track(".08em", lang)}">'
+            f"{c['top_story']} · {escape(_caps(lead.label, lang))}</div>"
+            f'<div style="color:{ON_GREEN};font-size:25px;font-weight:700;line-height:{_lh(1.22, lang)};padding-top:8px">'
             f"{escape(st.title)}</div>"
             f'<div style="{body}">{escape(st.summary)}</div>'
-            f'<div style="font-size:13px;padding-top:2px">{_sources(st, ON_GREEN)}</div>',
-            bg=GREEN, cls="lead", padding="24px 28px 12px",
+            f'<div style="font-size:13px;padding-top:2px">{_sources(st, ON_GREEN, lang)}</div>',
+            bg=GREEN, cls="lead", padding="24px 28px 12px", lang=lang,
         ))
-        t += ["TOP STORY", "", f"* {st.title}", f"  {st.summary}"]
+        t += [c["top_story"], "", f"* {st.title}", f"  {st.summary}"]
         t += [f"  - {s['name']}: {s['url']}" for s in st.sources]
         t.append("")
 
     for sec in sections:
-        parts = [_section_head(sec.label)]
-        t += [sec.label.upper(), ""]
+        parts = [_section_head(sec.label, lang)]
+        t += [_caps(sec.label, lang), ""]
 
         if sec.is_fallback:
             if fallback_note:
                 parts.append(f'<div class="muted" style="font-size:12px;color:{MUTED};padding-bottom:8px">'
-                             "Summaries unavailable for this run — headlines only.</div>")
+                             f'{c["headlines_only"]}</div>')
             for r in sec.headlines:
                 parts.append(
-                    '<div class="link" style="font-size:16px;line-height:1.4;padding-bottom:10px">'
+                    f'<div class="link" style="font-size:16px;line-height:{_lh(1.4, lang)};padding-bottom:10px">'
                     f'{_link(r["url"], r["title"], _HEADLINE_LINK)} '
                     f'<span class="muted" style="color:{MUTED};font-size:12px">{escape(r["source"])}</span></div>'
                 )
                 t.append(f"- {r['title']} ({r['source']})\n  {r['url']}")
             t.append("")
         else:
-            parts.append(_rule().join(_story(st) for st in sec.stories))
+            parts.append(_rule().join(_story(st, lang) for st in sec.stories))
             for st in sec.stories:
                 is_update = st.status == "update" and st.previous_title
-                t.append(f"* [Update] {st.title}" if is_update else f"* {st.title}")
+                t.append(f"* [{c['update_tag']}] {st.title}" if is_update else f"* {st.title}")
                 if is_update:
-                    t.append(f"  Earlier: {st.previous_title}")
+                    t.append(f"  {c['earlier']} {st.previous_title}")
                 t.append(f"  {st.summary}")
                 for s in st.sources:
                     t.append(f"  - {s['name']}: {s['url']}")
                 if st.single_source:
-                    t.append("  (single source)")
+                    t.append(f"  ({c['single_source']})")
                 t.append("")
-        bands.append(_band("".join(parts), padding="26px 28px 20px"))
+        bands.append(_band("".join(parts), padding="26px 28px 20px", lang=lang))
 
     if curiosity:
         bands.append(_band(
-            _section_head("Did you know?")
-            + f'<div class="ink" style="font-size:18px;font-weight:700;line-height:1.3;color:{INK}">'
+            _section_head(c["did_you_know"], lang)
+            + f'<div class="ink" style="font-size:18px;font-weight:700;line-height:{_lh(1.3, lang)};color:{INK}">'
               f"{escape(curiosity.title)}</div>"
-              f'<div class="ink" style="font-size:16px;line-height:1.5;color:{INK};padding-top:4px">'
+              f'<div class="ink" style="font-size:16px;line-height:{_lh(1.5, lang)};color:{INK};padding-top:4px">'
               f"{escape(curiosity.text)}</div>"
               f'<div class="link" style="font-size:13px">'
-              f'{_link(curiosity.url, "Learn more", _LINK_ON_PAPER)}'
+              f'{_link(curiosity.url, c["learn_more"], f"color:{GREEN};{_source_link(lang)}")}'
               f'<span class="muted" style="color:{MUTED};font-size:12px">'
-              "From general knowledge, not from today's news</span></div>",
-            bg=ASIDE, cls="aside", padding="24px 28px 22px",
+              f'{c["general_knowledge"]}</span></div>',
+            bg=ASIDE, cls="aside", padding="24px 28px 22px", lang=lang,
         ))
-        t += ["DID YOU KNOW?", "", f"* {curiosity.title}", f"  {curiosity.text}",
-              f"  Learn more: {curiosity.url}", "  (From general knowledge, not from today's news)", ""]
+        t += [_caps(c["did_you_know"], lang), "", f"* {curiosity.title}", f"  {curiosity.text}",
+              f"  {c['learn_more']}: {curiosity.url}", f"  ({c['general_knowledge']})", ""]
 
-    bands.append(_footer("AI-generated from the linked articles. Check the source before relying on a detail."))
-    html = _page(f"Khabar · {slot} brief", teaser, bands)
+    bands.append(_footer(c["ai_note"], lang=lang))
+    html = _page(f"Khabar · {edition}", teaser, bands, lang)
 
     payload = {
         "generated_at": now.isoformat(),
@@ -312,42 +419,44 @@ def build_summary_digest(sections: list[Section], tz: str, fallback_note: bool =
         payload["lead"] = {**lead.story.to_dict(), "category": lead.key, "label": lead.label}
     if curiosity:
         payload["curiosity"] = curiosity.to_dict()
-    t += ["", UNSUBSCRIBE_TEXT]
+    t += ["", _unsubscribe_text(lang)]
     return Digest(subject=subject, html=html, text="\n".join(t), payload=payload)
 
 
-def build_update_digest(items: list[UpdateItem], tz: str) -> Digest:
+def build_update_digest(items: list[UpdateItem], tz: str, lang: str = "en") -> Digest:
     """The short mid-day email: the few stories that could not wait for the full brief, in importance order"""
+    c = COPY[lang]
     now = datetime.now(ZoneInfo(tz))
     slot = slot_label(now)
+    edition = c["edition"][(slot, "update")]
     subject = f"⚡ {items[0].story.title}"
     teaser = " · ".join(it.story.title for it in items[1:3])
 
-    count = COUNT_WORDS.get(len(items), str(len(items)))
+    intro = c["update_intro"].get(len(items)) or f"{len(items)} things since this morning."
     bands = [
-        _header(f"{slot} update", f"{now:%a %d %b} · {len(items)} stories"),
+        _header(edition, f"{_date(now, lang)} · {_count(len(items), lang)}", lang),
         _band(f'<div class="muted" style="font-size:15px;color:{MUTED};padding-bottom:14px">'
-              f"{count} things since this morning.</div>{_rule()}", padding="16px 28px 0"),
-        _band("".join(_update_item(n, it) for n, it in enumerate(items, start=1)), padding="4px 28px 0"),
-        _footer("The full brief comes this evening.",
-                "AI-generated from the linked articles. Check the source before relying on a detail."),
+              f"{intro}</div>{_rule()}", padding="16px 28px 0", lang=lang),
+        _band("".join(_update_item(n, it, lang) for n, it in enumerate(items, start=1)),
+              padding="4px 28px 0", lang=lang),
+        _footer(c["full_brief_tonight"], c["ai_note"], lang=lang),
     ]
-    t = [f"{slot} update — {now:%A %d %B %Y, %H:%M}", ""]
+    t = [f"{edition} — {_date(now, lang, long=True)}", ""]
 
     for n, it in enumerate(items, start=1):
         st = it.story
         is_update = st.status == "update" and st.previous_title
-        t.append(f"{n}. [Update] {st.title}" if is_update else f"{n}. {st.title}")
+        t.append(f"{n}. [{c['update_tag']}] {st.title}" if is_update else f"{n}. {st.title}")
         t.append(f"   {it.label}")
         if is_update:
-            t.append(f"   Earlier: {st.previous_title}")
+            t.append(f"   {c['earlier']} {st.previous_title}")
         t.append(f"   {st.summary}")
         t += [f"   - {s['name']}: {s['url']}" for s in st.sources]
         if st.single_source:
-            t.append("   (single source)")
+            t.append(f"   ({c['single_source']})")
         t.append("")
 
-    t.append("The full brief comes this evening.")
+    t.append(c["full_brief_tonight"])
 
     sections: dict[str, dict] = {}   # same payload shape as a full brief, so history code reads both
     for it in items:
@@ -355,8 +464,8 @@ def build_update_digest(items: list[UpdateItem], tz: str) -> Digest:
                                            "stories": [], "dropped": []})
         sec["stories"].append(it.story.to_dict())
     payload = {"generated_at": now.isoformat(), "slot": slot.lower(), "sections": list(sections.values())}
-    html = _page(f"Khabar · {slot} update", teaser, bands)
-    t += ["", UNSUBSCRIBE_TEXT]
+    html = _page(f"Khabar · {edition}", teaser, bands, lang)
+    t += ["", _unsubscribe_text(lang)]
     return Digest(subject=subject, html=html, text="\n".join(t), payload=payload)
 
 

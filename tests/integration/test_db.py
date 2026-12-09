@@ -143,8 +143,8 @@ def section(category: str, *titles: str, mode: str = "summary") -> dict:
     return {"category": category, "label": category, "mode": mode, "stories": stories}
 
 
-def save(conn, *sections: dict, kind: str = "summary", hours_ago: float = 0) -> None:
-    digest_id = db.save_digest(conn, kind, "Subject", {"sections": list(sections)}, None, 0, 0, [])
+def save(conn, *sections: dict, kind: str = "summary", hours_ago: float = 0, lang: str = "en") -> None:
+    digest_id = db.save_digest(conn, kind, "Subject", {"sections": list(sections)}, None, 0, 0, [], lang)
     if hours_ago:   # save_digest always stamps now(): move it back in time for window tests
         conn.execute("UPDATE digests SET created_at = now() - make_interval(hours => %s) WHERE id = %s",
                      (hours_ago, digest_id))
@@ -248,6 +248,45 @@ def test_fetch_week_stories_includes_lead_and_updates(conn):
     db.save_digest(conn, "summary", "Subject", payload, None, 0, 0, [])
     save(conn, section("geo", "Afternoon"), kind="update")
     assert [s["title"] for s in db.fetch_week_stories(conn)["geo"]] == ["Top", "Other", "Afternoon"]
+
+
+# --------------------------------------------------------------------------- Arabic digests
+def test_arabic_digests_are_not_history(conn):
+    """The Arabic copy is a rewrite: it must not feed update detection, the curiosity list or the weekly analysis"""
+    save(conn, section("tech", "عنوان"), lang="ar")
+    save(conn, section("tech", "عنوان آخر"), kind="update", lang="ar")
+    db.save_digest(conn, "summary", "S", {"sections": [], "curiosity": {"title": "معلومة", "topic": "عسل"}},
+                   None, 0, 0, [], "ar")
+    assert db.fetch_recent_stories(conn) == {}
+    assert db.fetch_recent_curiosities(conn) == []
+    assert db.fetch_week_stories(conn) == {}
+    save(conn, section("tech", "English"))
+    assert [s["title"] for s in db.fetch_recent_stories(conn)["tech"]] == ["English"]   # English rows still count
+
+
+def test_digest_sent_within_is_per_language(conn):
+    save(conn, kind="weekly", hours_ago=2, lang="ar")
+    assert db.digest_sent_within(conn, "weekly", 20) is False                 # English default: not sent
+    assert db.digest_sent_within(conn, "weekly", 20, lang="ar") is True
+    save(conn, kind="weekly", hours_ago=2)
+    assert db.digest_sent_within(conn, "weekly", 20) is True
+
+
+def test_digest_language_defaults_to_english_and_is_checked(conn):
+    digest_id = db.save_digest(conn, "summary", "S", {"sections": []}, None, 0, 0, [])
+    assert conn.execute("SELECT lang FROM digests WHERE id = %s", (digest_id,)).fetchone()["lang"] == "en"
+    with pytest.raises(Exception, match="check"):
+        db.save_digest(conn, "summary", "S", {"sections": []}, None, 0, 0, [], "fr")
+
+
+def test_ensure_schema_gives_old_digests_the_english_language(conn):
+    """A production table from before the column: its rows become English, and nothing else changes"""
+    conn.execute("ALTER TABLE digests DROP COLUMN lang")
+    conn.execute("INSERT INTO digests (kind, subject, payload) VALUES ('summary', 'Old', %s::jsonb)",
+                 ('{"sections": []}',))
+    db.ensure_schema(conn)
+    assert conn.execute("SELECT subject, lang FROM digests").fetchall() == [{"subject": "Old", "lang": "en"}]
+    assert db.fetch_recent_stories(conn) == {}                                # and the queries still run
 
 # --------------------------------------------------------------------------- mark_sent
 @pytest.mark.parametrize("fetch", FETCHERS)
