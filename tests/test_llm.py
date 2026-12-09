@@ -1,3 +1,4 @@
+import re
 import json
 from datetime import datetime, timezone
 
@@ -5,9 +6,10 @@ import httpx
 import pytest
 
 from app import llm
-from app.llm import (GeminiClient, LLMError, OpenAICompatClient, QuotaExhausted,Story, Summarizer, Usage, _retry_delay,
-                     _to_gemini_schema, format_articles, format_candidates, format_previous, make_summarizer,
-                     parse_json_text, parse_stories)
+from app.llm import (ARABIC_RULES, REWRITE_BATCH, Curiosity, GeminiClient, LLMError, OpenAICompatClient,
+                     QuotaExhausted, Story, Summarizer, Usage, _retry_delay, _to_gemini_schema, format_articles,
+                     format_candidates, format_for_rewrite, format_previous, make_summarizer, parse_json_text,
+                     parse_rewrite, parse_stories)
 
 
 # --------------------------------------------------------------------------- format_articles
@@ -807,3 +809,118 @@ def test_overview_prompt_schema_and_result():
 def test_overview_incomplete_raises(data):
     with pytest.raises(LLMError, match="no intro or subject"):
         summarizer(FakeClient(data)).overview([("Economy", analysis())])
+
+
+# --------------------------------------------------------------------------- Arabic rewrite
+def en_story(n=1, status="new", previous=None, single=False) -> Story:
+    sources = [{"name": "BBC", "url": f"https://bbc.test/{n}"}]
+    if not single:
+        sources.append({"name": "DW", "url": f"https://dw.test/{n}"})
+    return Story(title=f"Title {n}", summary=f"Summary {n}.", sources=sources, single_source=single,
+                 article_ids=[n, n + 100], status=status, previous_title=previous)
+
+
+def ar_item(n, **extra) -> dict:
+    return {"story": n, "title": f"عنوان {n}", "summary": f"ملخص {n}.", **extra}
+
+
+class RewriteClient:
+    """Answers every numbered story it is sent, in Arabic, like a model that follows the schema"""
+    name = "fake"
+    model = "fake-model"
+
+    def __init__(self):
+        self.calls = []
+
+    def generate(self, system, prompt, **kw):
+        self.calls.append((system, prompt, kw))
+        numbers = [int(x) for x in re.findall(r"^\[(\d+)\]$", prompt, flags=re.M)]
+        return {"stories": [ar_item(n) for n in numbers]}, Usage(10, 5)
+
+
+def test_format_for_rewrite_numbers_from_one_and_adds_the_earlier_title_for_updates():
+    out = format_for_rewrite([en_story(1), en_story(2, "update", "Old title")])
+    assert out.startswith("[1]\nTitle: Title 1\nSummary: Summary 1.")
+    assert "[2]\nTitle: Title 2\nSummary: Summary 2.\nEarlier title: Old title" in out
+    assert out.count("Earlier title") == 1
+
+
+def test_parse_rewrite_takes_the_text_and_keeps_sources_ids_and_status():
+    originals = [en_story(1), en_story(2, "update", "Old title", single=True)]
+    out = parse_rewrite({"stories": [ar_item(2, earlier="العنوان القديم"), ar_item(1)]}, originals)
+    assert [s.title for s in out] == ["عنوان 1", "عنوان 2"]            # input order, whatever the answer order
+    assert out[0].sources == originals[0].sources and out[0].article_ids == [1, 101]
+    assert out[1].status == "update" and out[1].single_source is True
+    assert out[1].previous_title == "العنوان القديم"
+    assert originals[0].title == "Title 1"                              # the originals are not modified
+
+
+def test_parse_rewrite_keeps_the_english_earlier_title_when_none_comes_back():
+    out = parse_rewrite({"stories": [ar_item(1)]}, [en_story(1, "update", "Old title")])
+    assert out[0].previous_title == "Old title"
+    assert parse_rewrite({"stories": [ar_item(1, earlier="x")]}, [en_story(1)])[0].previous_title is None
+
+
+@pytest.mark.parametrize("answer", [
+    {"stories": []},                                                   # nothing back
+    {"stories": [ar_item(1)]},                                         # story 2 missing
+    {"stories": [ar_item(1), ar_item(1)]},                             # a duplicate is not story 2
+    {"stories": [ar_item(1), ar_item(3)]},                             # number out of range
+    {"stories": [ar_item(1), {"story": 2, "title": "", "summary": "x"}]},
+    {"stories": [ar_item(1), {"story": 2, "title": "t", "summary": " "}]},
+    {"stories": "oops"}, {},
+])
+def test_parse_rewrite_fails_the_batch_when_a_story_is_missing_or_empty(answer):
+    with pytest.raises(LLMError, match="missing stories"):
+        parse_rewrite(answer, [en_story(1), en_story(2)])
+
+
+def test_rewrite_arabic_splits_into_batches_and_keeps_the_order():
+    client = RewriteClient()
+    stories = [en_story(n) for n in range(1, REWRITE_BATCH * 2 + 4)]            # 2 full batches and 3 more
+    out, usage = summarizer(client).rewrite_arabic(stories)
+    assert len(client.calls) == 3 and usage == Usage(30, 15)
+    assert [s.title for s in out] == [f"عنوان {(i % REWRITE_BATCH) + 1}" if i < 2 * REWRITE_BATCH else f"عنوان {i - 2 * REWRITE_BATCH + 1}"
+                                      for i in range(len(stories))]
+    assert [s.article_ids for s in out] == [s.article_ids for s in stories]
+    system, prompt, kw = client.calls[0]
+    assert system.endswith(ARABIC_RULES) and prompt.startswith("Stories:\n\n[1]\n")
+    assert kw["temperature"] == 0.3 and "required" in kw["schema"]
+
+
+def test_rewrite_arabic_raises_when_a_story_is_missing():
+    client = FakeClient({"stories": [ar_item(1)]})
+    with pytest.raises(LLMError, match="missing stories"):
+        summarizer(client).rewrite_arabic([en_story(1), en_story(2)])
+
+
+def test_rewrite_arabic_with_no_story_makes_no_call():
+    client = RewriteClient()
+    assert summarizer(client).rewrite_arabic([]) == ([], Usage())
+    assert client.calls == []
+
+
+def test_rewrite_curiosity_arabic_links_to_arabic_wikipedia():
+    client = FakeClient({"title": "لماذا لا يفسد العسل؟", "text": "لأنه قليل الماء.", "wikipedia_title": "عسل"})
+    item, usage = summarizer(client).rewrite_curiosity_arabic(Curiosity("Why honey keeps", "It has little water.", "Honey"))
+    assert (item.title, item.text, item.topic, item.lang) == ("لماذا لا يفسد العسل؟", "لأنه قليل الماء.", "عسل", "ar")
+    assert item.url == "https://ar.wikipedia.org/w/index.php?search=%D8%B9%D8%B3%D9%84"
+    assert client.calls[0][1] == "Title: Why honey keeps\nText: It has little water."
+    assert item.to_dict()["url"] == item.url
+
+
+def test_rewrite_curiosity_arabic_rejects_an_incomplete_answer():
+    client = FakeClient({"title": "عنوان", "text": "", "wikipedia_title": "عسل"})
+    with pytest.raises(LLMError, match="incomplete"):
+        summarizer(client).rewrite_curiosity_arabic(Curiosity("T", "X", "Honey"))
+
+
+def test_curiosity_url_is_english_wikipedia_by_default():
+    assert Curiosity("T", "X", "Honey bee").url == "https://en.wikipedia.org/w/index.php?search=Honey+bee"
+
+
+def test_the_arabic_rules_keep_their_key_instructions():
+    """A prompt edit that drops one of these would quietly change what every Arabic brief sounds like"""
+    for needle in ("REWRITE", "do not translate", "Never dialect", "Darija", "Arabic letters", "Moroccan",
+                   "first mention", "0-9", "Add nothing"):
+        assert needle.lower() in ARABIC_RULES.lower(), needle

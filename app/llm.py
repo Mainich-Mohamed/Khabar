@@ -8,7 +8,7 @@ import logging
 import random
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import quote_plus
 
 import httpx
@@ -229,6 +229,85 @@ OVERVIEW_SCHEMA = {
     "required": ["intro", "subject"],
 }
 
+# The Arabic brief is the finished English brief rewritten, not a second run over the articles. The model
+# only returns text: sources, article ids and status are copied from the original stories
+ARABIC_RULES = """Write in the Modern Standard Arabic of a serious Arabic newspaper. The readers are Arabs, many of them
+Moroccan, and they read English poorly.
+
+You REWRITE each text the way an Arabic editor would write it. You do not translate it. Build every sentence from its
+meaning, in natural Arabic order. If your Arabic could be turned back into the English word for word, rewrite it.
+
+Facts:
+- Keep every fact, name, number and date exactly. Add nothing, remove nothing, explain nothing.
+- Keep each text's job and length: a headline stays a short headline (active verb, no question, no exclamation);
+  a summary stays 2-3 sentences: the news first, then why it matters. Keep digits as 0-9.
+
+Register:
+- Professional Modern Standard Arabic only. Never dialect: no Darija, no dialect loanwords.
+- Avoid the English frame. Prefer a direct verb: «أطلقت الشركة المنصة», not «تم إطلاق المنصة من قبل الشركة»;
+  «زار», not «قام بزيارة». No «يتم» + noun, no «القيام بـ», no «بواسطة» for the doer, no «من خلال» for
+  place or means. Start with the verb when that reads naturally.
+
+Terms:
+- If an Arabic word exists and Arabic readers understand it, use it: «الطريق السيار», «البكالوريا», «الشركة الناشئة»,
+  «التضخم», «الذكاء الاصطناعي».
+- Companies, products and people: write them in Arabic letters, as the Arabic press does:
+  «آبل», «غوغل», «مايكروسوفت», «تسلا», «أوبن إيه آي», «آيفون».
+- Keep Latin letters only for acronyms, model names and tickers: NASA, GPT-5, S&P 500.
+- A technical term with no settled Arabic word: the Arabic first, the original in parentheses at its first mention
+  only: «الحوسبة السحابية (Cloud)». If a foreign word has to stay, prefer the form familiar in Morocco
+  (often French) to the English one.
+- Months, if a text names one: يناير، فبراير، مارس، أبريل، ماي، يونيو، يوليوز، غشت، شتنبر، أكتوبر، نونبر، دجنبر.
+  Currencies by their Arabic name: الدولار، الأورو، الدرهم.
+
+Examples (English, then the Arabic to aim for):
+- The central bank raised its key rate by 25 basis points.
+  «رفع البنك المركزي سعر الفائدة الرئيسي بمقدار 25 نقطة أساس».
+- The company said it will cut 1,000 jobs.   «قالت الشركة إنها ستسرّح 1000 موظف».
+- The startup raised $20 million in a funding round.   «جمعت الشركة الناشئة 20 مليون دولار في جولة تمويل».
+- Apple unveiled a new iPhone with an AI assistant.   «كشفت آبل عن آيفون جديد بمساعد يعمل بالذكاء الاصطناعي»."""
+
+REWRITE_PROMPT = ("You are the Arabic editor of a concise personal news brief. You receive numbered stories "
+                  "(headline and summary, and for an updated story the headline of the earlier one) written in English. "
+                  "Return each one rewritten in Arabic, with the same number.\n\n" + ARABIC_RULES)
+
+CURIOSITY_REWRITE_PROMPT = ("You are the Arabic editor of a concise personal news brief. You receive its closing "
+                            "\"Did you know?\" item in English. Rewrite its title and text in Arabic. Also give "
+                            "wikipedia_title: the title of the Arabic Wikipedia article on this subject as you know it; "
+                            "if unsure, the usual Arabic name of the subject.\n\n" + ARABIC_RULES)
+
+REWRITE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "stories": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "story": {"type": "integer", "description": "Number of the story."},
+                    "title": {"type": "string", "description": "Arabic headline."},
+                    "summary": {"type": "string", "description": "Arabic summary, 2-3 sentences."},
+                    "earlier": {"type": "string",
+                                "description": "Arabic version of the earlier headline, if one was given."},
+                },
+                "required": ["story", "title", "summary"],
+            },
+        }
+    },
+    "required": ["stories"],
+}
+
+CURIOSITY_REWRITE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string", "description": "Arabic title."},
+        "text": {"type": "string", "description": "Arabic text, 2-3 sentences."},
+        "wikipedia_title": {"type": "string", "description": "Title of the Arabic Wikipedia article on the subject."},
+    },
+    "required": ["title", "text", "wikipedia_title"],
+}
+REWRITE_BATCH = 10      # stories per call: Arabic output is long, and Gemini's output cap includes its reasoning
+
 
 class LLMError(RuntimeError):
     """Any provider failure. The summarizer moves on to the next provider, then to headlines"""
@@ -268,11 +347,12 @@ class Story:
 class Curiosity:
     title: str
     text: str
-    topic: str     # Wikipedia article title: we build the link, the model never writes one
+    topic: str     # Wikipedia article title (Arabic when lang is "ar"): we build the link, the model never writes one
+    lang: str = "en"
 
     @property
     def url(self) -> str:
-        return "https://en.wikipedia.org/w/index.php?search=" + quote_plus(self.topic)
+        return f"https://{self.lang}.wikipedia.org/w/index.php?search=" + quote_plus(self.topic)
 
     def to_dict(self) -> dict:
         return {"title": self.title, "text": self.text, "topic": self.topic, "url": self.url}
@@ -449,6 +529,41 @@ def parse_analysis(data: dict, stories: list[dict]) -> Analysis:
             seen.add(n)
             refs.append({"title": stories[n - 1]["title"], "sources": stories[n - 1]["sources"]})
     return Analysis(title=title, paragraphs=paragraphs, references=refs)
+
+
+def format_for_rewrite(stories: list[Story]) -> str:
+    """The stories to rewrite in Arabic, numbered from 1; an updated story also gives its earlier headline"""
+    blocks = []
+    for i, st in enumerate(stories, start=1):
+        block = f"[{i}]\nTitle: {st.title}\nSummary: {st.summary}"
+        if st.status == "update" and st.previous_title:
+            block += f"\nEarlier title: {st.previous_title}"
+        blocks.append(block)
+    return "\n\n".join(blocks)
+
+
+def parse_rewrite(data: dict, stories: list[Story]) -> list[Story]:
+    """Every story must come back once with a title and a summary, otherwise the whole batch fails: an
+    Arabic brief with English stories mixed in is worse than none. Only the text is taken from the model;
+    sources, article ids and status are copied from the originals"""
+    raw = data.get("stories")
+    got = {}
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        n = _valid_number(item.get("story"), len(stories))
+        title, summary = str(item.get("title", "")).strip(), str(item.get("summary", "")).strip()
+        if n is not None and n not in got and title and summary:
+            got[n] = (title, summary, str(item.get("earlier") or "").strip())
+    missing = [i for i in range(1, len(stories) + 1) if i not in got]
+    if missing:
+        raise LLMError(f"Arabic rewrite is missing stories {missing}")
+    out = []
+    for i, st in enumerate(stories, start=1):
+        title, summary, earlier = got[i]
+        previous = (earlier or st.previous_title) if st.previous_title else None   # no Arabic one: keep the English
+        out.append(replace(st, title=title, summary=summary, previous_title=previous))
+    return out
 
 
 def _norm(text) -> str:
@@ -809,6 +924,28 @@ class Summarizer:
             raise LLMError(f"overview returned no intro or subject: {str(data)[:200]}")
         log.info("Overview: %r (%d in / %d out tokens)", subject, usage.input_tokens, usage.output_tokens)
         return Overview(intro=intro, subject=subject), usage
+
+    def rewrite_arabic(self, stories: list[Story]) -> tuple[list[Story], Usage]:
+        """The same stories with Arabic headline and summary, in batches. Raises LLMError unless every story comes back"""
+        out, total = [], Usage()
+        for start in range(0, len(stories), REWRITE_BATCH):
+            batch = stories[start:start + REWRITE_BATCH]
+            data, usage = self._call(REWRITE_PROMPT, "Stories:\n\n" + format_for_rewrite(batch),
+                                     schema=REWRITE_SCHEMA, temperature=0.3)
+            total.add(usage)
+            out += parse_rewrite(data, batch)
+        log.info("Arabic rewrite: %d stories (%d in / %d out tokens) [%s]",
+                 len(stories), total.input_tokens, total.output_tokens, self.label)
+        return out, total
+
+    def rewrite_curiosity_arabic(self, item: Curiosity) -> tuple[Curiosity, Usage]:
+        """The "Did you know?" item in Arabic, with the title of its Arabic Wikipedia article for the link"""
+        data, usage = self._call(CURIOSITY_REWRITE_PROMPT, f"Title: {item.title}\nText: {item.text}",
+                                 schema=CURIOSITY_REWRITE_SCHEMA, temperature=0.3)
+        title, text, topic = (str(data.get(k, "")).strip() for k in ("title", "text", "wikipedia_title"))
+        if not (title and text and topic):
+            raise LLMError("Arabic curiosity rewrite returned an incomplete item")
+        return Curiosity(title, text, topic, lang="ar"), usage
 
 
 def make_summarizer(s: Settings) -> Summarizer:
