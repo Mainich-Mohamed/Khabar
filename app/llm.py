@@ -251,12 +251,17 @@ Register:
 Terms:
 - If an Arabic word exists and Arabic readers understand it, use it: «الطريق السيار», «البكالوريا», «الشركة الناشئة»,
   «التضخم», «الذكاء الاصطناعي».
-- Companies, products and people: write them in Arabic letters, as the Arabic press does:
-  «آبل», «غوغل», «مايكروسوفت», «تسلا», «أوبن إيه آي», «آيفون».
-- Keep Latin letters only for acronyms, model names and tickers: NASA, GPT-5, S&P 500.
-- A technical term with no settled Arabic word: the Arabic first, the original in parentheses at its first mention
-  only: «الحوسبة السحابية (Cloud)». If a foreign word has to stay, prefer the form familiar in Morocco
-  (often French) to the English one.
+- Foreign companies, products and people: write them in Arabic letters, as the Arabic press does, followed by the
+  original Latin spelling in parentheses: «آبل (Apple)», «تسلا (Tesla)», «جنسن هوانغ (Jensen Huang)», «آيفون (iPhone)».
+  Exception: heads of state and figures the Arabic press names every day need no parentheses: «ترامب», «ماكرون».
+- Technical terms: the Arabic term, followed by the foreign term in parentheses, even when the Arabic term is settled:
+  readers often know the foreign one better. In the parentheses prefer the French term familiar in Morocco, and use
+  the English one when French has none: «الحوسبة الكمية (Informatique quantique)», «الخوادم السحابية (Serveurs cloud)»,
+  «أشباه الموصلات (Semi-conducteurs)».
+- Parentheses only at the first mention in each story (headline or summary, whichever comes first); after that, the
+  Arabic alone.
+- Never add parentheses after Arab or Moroccan names, places, or everyday words such as «الاقتصاد» or «التضخم».
+- Acronyms, model names and tickers stay in Latin letters, with no Arabic before them: NASA, GPT-5, S&P 500.
 - Months, if a text names one: يناير، فبراير، مارس، أبريل، ماي، يونيو، يوليوز، غشت، شتنبر، أكتوبر، نونبر، دجنبر.
   Currencies by their Arabic name: الدولار، الأورو، الدرهم.
 
@@ -265,7 +270,7 @@ Examples (English, then the Arabic to aim for):
   «رفع البنك المركزي سعر الفائدة الرئيسي بمقدار 25 نقطة أساس».
 - The company said it will cut 1,000 jobs.   «قالت الشركة إنها ستسرّح 1000 موظف».
 - The startup raised $20 million in a funding round.   «جمعت الشركة الناشئة 20 مليون دولار في جولة تمويل».
-- Apple unveiled a new iPhone with an AI assistant.   «كشفت آبل عن آيفون جديد بمساعد يعمل بالذكاء الاصطناعي»."""
+- Apple unveiled a new iPhone with an AI assistant.   «كشفت آبل (Apple) عن آيفون (iPhone) جديد بمساعد يعمل بالذكاء الاصطناعي»."""
 
 REWRITE_PROMPT = ("You are the Arabic editor of a concise personal news brief. You receive numbered stories "
                   "(headline and summary, and for an updated story the headline of the earlier one) written in English. "

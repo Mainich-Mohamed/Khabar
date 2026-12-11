@@ -922,5 +922,6 @@ def test_curiosity_url_is_english_wikipedia_by_default():
 def test_the_arabic_rules_keep_their_key_instructions():
     """A prompt edit that drops one of these would quietly change what every Arabic brief sounds like"""
     for needle in ("REWRITE", "do not translate", "Never dialect", "Darija", "Arabic letters", "Moroccan",
-                   "first mention", "0-9", "Add nothing"):
+                   "first mention", "0-9", "Add nothing", "Latin spelling in parentheses", "prefer the French",
+                   "heads of state", "«آبل (Apple)»"):
         assert needle.lower() in ARABIC_RULES.lower(), needle
