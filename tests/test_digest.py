@@ -410,3 +410,11 @@ def test_update_intro_for_a_count_without_its_own_line():
     for lang, text in (("en", "New since this morning."), ("ar", "أخبار جديدة منذ الصباح.")):
         html = build_update_digest([item(str(i)) for i in range(6)], TZ, lang=lang).html
         assert text in html and "things since" not in html
+
+
+def test_arabic_update_label_is_a_word_of_its_own():
+    """Glued to the headline, the final «ث» of «تحديث» takes its joining form"""
+    ar = build_update_digest([item(st=update_story()), item("ب")], TZ, lang="ar").html
+    assert "تحديث</span> Ceasefire broken" in ar
+    en = build_update_digest([item(st=update_story()), item("B")], TZ).html
+    assert "Update</span>Ceasefire broken" in en                    # English unchanged: the margin is enough

@@ -246,7 +246,10 @@ def _story(st: Story, lang: str = "en") -> str:
     c = COPY[lang]
     gap = "margin-left:6px" if _rtl(lang) else "margin-right:6px"
     is_update = st.status == "update" and st.previous_title
-    tag = (f'<span class="tagc" style="color:{GREEN};font-size:13px;{gap}">{c["update_tag"]}</span>'
+    # Arabic needs a real space after the label: without one, «تحديث» and the headline are one word to the
+    # browser, and the «ث» takes its joining form, reaching for the first letter of the headline
+    space = " " if _rtl(lang) else ""
+    tag = (f'<span class="tagc" style="color:{GREEN};font-size:13px;{gap}">{c["update_tag"]}</span>{space}'
            if is_update else "")
     earlier = (f'<div class="muted" style="font-size:13px;color:{MUTED};padding-top:3px">'
                f'{c["earlier"]} {escape(st.previous_title)}</div>' if is_update else "")
