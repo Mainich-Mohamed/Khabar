@@ -888,10 +888,45 @@ def test_rewrite_arabic_splits_into_batches_and_keeps_the_order():
     assert kw["temperature"] == 0.3 and "required" in kw["schema"]
 
 
-def test_rewrite_arabic_raises_when_a_story_is_missing():
+def test_rewrite_arabic_raises_when_a_story_is_still_missing_after_one_retry():
     client = FakeClient({"stories": [ar_item(1)]})
     with pytest.raises(LLMError, match="missing stories"):
         summarizer(client).rewrite_arabic([en_story(1), en_story(2)])
+    assert len(client.calls) == 2
+
+
+def test_parse_rewrite_rejects_letters_from_another_script():
+    bad = {"story": 2, "title": "عنوان", "summary": "قופزة إلى تقييم"}           # Hebrew letters, seen in a real brief
+    with pytest.raises(LLMError, match=r"another script in stories \[2\]"):
+        parse_rewrite({"stories": [ar_item(1), bad]}, [en_story(1), en_story(2)])
+
+
+def test_parse_rewrite_accepts_latin_names_acronyms_and_french_accents():
+    ok = {"story": 1, "title": "غيت هاب (GitHub) تكشف ثغرة يوم الصفر (Zero-day)",
+          "summary": "نقلت ميدياز 24 (Médias24) أن 4300 مستودع تأثرت، عبر .xyz وBIG-IP."}
+    assert parse_rewrite({"stories": [ok]}, [en_story(1)])[0].title.startswith("غيت هاب")
+
+
+class FlakyRewriteClient(RewriteClient):
+    """The first answer carries a stray Hebrew letter, the second is clean"""
+    def generate(self, system, prompt, **kw):
+        data, usage = super().generate(system, prompt, **kw)
+        if len(self.calls) == 1:
+            data["stories"][0]["summary"] = "قופزة"
+        return data, usage
+
+
+def test_rewrite_arabic_retries_a_rejected_batch_once():
+    client = FlakyRewriteClient()
+    out, usage = summarizer(client).rewrite_arabic([en_story(1), en_story(2)])
+    assert len(client.calls) == 2 and usage == Usage(20, 10)          # both attempts are counted
+    assert all(not any("\u0590" <= c <= "\u05ff" for c in s.summary) for s in out)
+
+
+def test_rewrite_curiosity_arabic_rejects_letters_from_another_script():
+    client = FakeClient({"title": "عنوان", "text": "نص שלום", "wikipedia_title": "عسل"})
+    with pytest.raises(LLMError, match="another script"):
+        summarizer(client).rewrite_curiosity_arabic(Curiosity("T", "X", "Honey"))
 
 
 def test_rewrite_arabic_with_no_story_makes_no_call():
@@ -923,5 +958,6 @@ def test_the_arabic_rules_keep_their_key_instructions():
     """A prompt edit that drops one of these would quietly change what every Arabic brief sounds like"""
     for needle in ("REWRITE", "do not translate", "Never dialect", "Darija", "Arabic letters", "Moroccan",
                    "first mention", "0-9", "Add nothing", "Latin spelling in parentheses", "prefer the French",
-                   "heads of state", "«آبل (Apple)»"):
+                   "heads of state", "«آبل (Apple)»", "Never spell them out", "the same way every time",
+                   "the sense, not the word"):
         assert needle.lower() in ARABIC_RULES.lower(), needle
