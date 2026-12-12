@@ -43,6 +43,7 @@ COPY = {
         "unsubscribe": "Unsubscribe",
         "update_intro": {2: "Two things since this morning.", 3: "Three things since this morning.",
                          4: "Four things since this morning.", 5: "Five things since this morning."},
+        "update_intro_other": "New since this morning.",   # any other count: no number, so no plural to get wrong
         "full_brief_tonight": "The full brief comes this evening.",
     },
     "ar": {
@@ -65,6 +66,7 @@ COPY = {
         "unsubscribe": "إلغاء الاشتراك",
         "update_intro": {2: "خبران جديدان منذ الصباح.", 3: "ثلاثة أخبار جديدة منذ الصباح.",
                          4: "أربعة أخبار جديدة منذ الصباح.", 5: "خمسة أخبار جديدة منذ الصباح."},
+        "update_intro_other": "أخبار جديدة منذ الصباح.",
         "full_brief_tonight": "يصلك الملخص الكامل مساء اليوم.",
     },
 }
@@ -244,7 +246,10 @@ def _story(st: Story, lang: str = "en") -> str:
     c = COPY[lang]
     gap = "margin-left:6px" if _rtl(lang) else "margin-right:6px"
     is_update = st.status == "update" and st.previous_title
-    tag = (f'<span class="tagc" style="color:{GREEN};font-size:13px;{gap}">{c["update_tag"]}</span>'
+    # Arabic needs a real space after the label: without one, «تحديث» and the headline are one word to the
+    # browser, and the «ث» takes its joining form, reaching for the first letter of the headline
+    space = " " if _rtl(lang) else ""
+    tag = (f'<span class="tagc" style="color:{GREEN};font-size:13px;{gap}">{c["update_tag"]}</span>{space}'
            if is_update else "")
     earlier = (f'<div class="muted" style="font-size:13px;color:{MUTED};padding-top:3px">'
                f'{c["earlier"]} {escape(st.previous_title)}</div>' if is_update else "")
@@ -274,10 +279,14 @@ def _footer(*lines: str, lang: str = "en") -> str:
 
 def _update_item(n: int, it: UpdateItem, lang: str = "en") -> str:
     direction = ' dir="rtl"' if _rtl(lang) else ""   # the number column goes to the right
+    # Each Arabic cell carries its own direction and alignment, as attributes and inline style:
+    # clients drop dir on nested tables and reset text-align inside them, which left the text flush left
+    cell = ' dir="rtl" align="right"' if _rtl(lang) else ""
+    rtl = "direction:rtl;text-align:right;" if _rtl(lang) else ""
     return (
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"{direction}><tr>'
-        f'<td class="num" width="8%" valign="top" style="font-size:22px;font-weight:700;line-height:1.2;color:{GREEN}">{n}</td>'
-        '<td valign="top" style="padding-bottom:6px">'
+        f'<td class="num" width="8%" valign="top"{cell} style="{rtl}font-size:22px;font-weight:700;line-height:1.2;color:{GREEN}">{n}</td>'
+        f'<td valign="top"{cell} style="{rtl}padding-bottom:6px">'
         f'<div class="muted" style="font-size:12px;font-weight:700{_track(".08em", lang)};color:{MUTED};padding-bottom:3px">'
         f"{escape(_caps(it.label, lang))}</div>{_story(it.story, lang)}</td></tr></table>"
     )
@@ -432,7 +441,7 @@ def build_update_digest(items: list[UpdateItem], tz: str, lang: str = "en") -> D
     subject = f"⚡ {items[0].story.title}"
     teaser = " · ".join(it.story.title for it in items[1:3])
 
-    intro = c["update_intro"].get(len(items)) or f"{len(items)} things since this morning."
+    intro = c["update_intro"].get(len(items), c["update_intro_other"])
     bands = [
         _header(edition, f"{_date(now, lang)} · {_count(len(items), lang)}", lang),
         _band(f'<div class="muted" style="font-size:15px;color:{MUTED};padding-bottom:14px">'

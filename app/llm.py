@@ -251,12 +251,21 @@ Register:
 Terms:
 - If an Arabic word exists and Arabic readers understand it, use it: «الطريق السيار», «البكالوريا», «الشركة الناشئة»,
   «التضخم», «الذكاء الاصطناعي».
-- Companies, products and people: write them in Arabic letters, as the Arabic press does:
-  «آبل», «غوغل», «مايكروسوفت», «تسلا», «أوبن إيه آي», «آيفون».
-- Keep Latin letters only for acronyms, model names and tickers: NASA, GPT-5, S&P 500.
-- A technical term with no settled Arabic word: the Arabic first, the original in parentheses at its first mention
-  only: «الحوسبة السحابية (Cloud)». If a foreign word has to stay, prefer the form familiar in Morocco
-  (often French) to the English one.
+- Foreign companies, products and people: write them in Arabic letters, as the Arabic press does, followed by the
+  original Latin spelling in parentheses: «آبل (Apple)», «تسلا (Tesla)», «جنسن هوانغ (Jensen Huang)», «آيفون (iPhone)».
+  Exception: heads of state and figures the Arabic press names every day need no parentheses: «ترامب», «ماكرون».
+- Technical terms: the Arabic term, followed by the foreign term in parentheses, even when the Arabic term is settled:
+  readers often know the foreign one better. In the parentheses prefer the French term familiar in Morocco, and use
+  the English one when French has none: «الحوسبة الكمية (Informatique quantique)», «الخوادم السحابية (Serveurs cloud)»,
+  «أشباه الموصلات (Semi-conducteurs)».
+- Parentheses only at the first mention in each story (headline or summary, whichever comes first); after that, the
+  Arabic alone.
+- Never add parentheses after Arab or Moroccan names, places, or everyday words such as «الاقتصاد» or «التضخم».
+- Acronyms, model names, tickers and domains stay in Latin letters only. Never spell them out in Arabic letters:
+  NASA, GPT-5, S&P 500, BIG-IP, JSON, .xyz, not «جيه إس أو إن» or «إكس واي زد». A technical acronym follows its
+  Arabic term in parentheses: «ثغرة يوم الصفر (Zero-day)», «بروتوكول سياق النموذج (MCP)».
+- Write a name the same way every time within a story, and as its owners say it: «غيت لاب (GitLab)», «غيت هاب (GitHub)».
+- Translate the sense, not the word: "actively exploited vulnerabilities" are «ثغرات تُستغل فعليًا», not «مستغلة بحماس».
 - Months, if a text names one: يناير، فبراير، مارس، أبريل، ماي، يونيو، يوليوز، غشت، شتنبر، أكتوبر، نونبر، دجنبر.
   Currencies by their Arabic name: الدولار، الأورو، الدرهم.
 
@@ -265,7 +274,7 @@ Examples (English, then the Arabic to aim for):
   «رفع البنك المركزي سعر الفائدة الرئيسي بمقدار 25 نقطة أساس».
 - The company said it will cut 1,000 jobs.   «قالت الشركة إنها ستسرّح 1000 موظف».
 - The startup raised $20 million in a funding round.   «جمعت الشركة الناشئة 20 مليون دولار في جولة تمويل».
-- Apple unveiled a new iPhone with an AI assistant.   «كشفت آبل عن آيفون جديد بمساعد يعمل بالذكاء الاصطناعي»."""
+- Apple unveiled a new iPhone with an AI assistant.   «كشفت آبل (Apple) عن آيفون (iPhone) جديد بمساعد يعمل بالذكاء الاصطناعي»."""
 
 REWRITE_PROMPT = ("You are the Arabic editor of a concise personal news brief. You receive numbered stories "
                   "(headline and summary, and for an updated story the headline of the earlier one) written in English. "
@@ -542,6 +551,13 @@ def format_for_rewrite(stories: list[Story]) -> str:
     return "\n\n".join(blocks)
 
 
+def _foreign_letters(text: str) -> str:
+    """Letters that are neither Arabic nor Latin. The model sometimes slips one in (a Hebrew letter inside an
+    Arabic word was seen); Latin is allowed for names in parentheses, acronyms and French accents"""
+    return "".join(c for c in text if c.isalpha() and not ("\u0600" <= c <= "\u06ff" or "\u0750" <= c <= "\u077f"
+                                                          or "\ufb50" <= c <= "\ufeff" or c <= "\u024f"))
+
+
 def parse_rewrite(data: dict, stories: list[Story]) -> list[Story]:
     """Every story must come back once with a title and a summary, otherwise the whole batch fails: an
     Arabic brief with English stories mixed in is worse than none. Only the text is taken from the model;
@@ -558,6 +574,9 @@ def parse_rewrite(data: dict, stories: list[Story]) -> list[Story]:
     missing = [i for i in range(1, len(stories) + 1) if i not in got]
     if missing:
         raise LLMError(f"Arabic rewrite is missing stories {missing}")
+    stray = [i for i in sorted(got) if any(_foreign_letters(t) for t in got[i])]
+    if stray:
+        raise LLMError(f"Arabic rewrite has letters from another script in stories {stray}")
     out = []
     for i, st in enumerate(stories, start=1):
         title, summary, earlier = got[i]
@@ -930,10 +949,17 @@ class Summarizer:
         out, total = [], Usage()
         for start in range(0, len(stories), REWRITE_BATCH):
             batch = stories[start:start + REWRITE_BATCH]
-            data, usage = self._call(REWRITE_PROMPT, "Stories:\n\n" + format_for_rewrite(batch),
-                                     schema=REWRITE_SCHEMA, temperature=0.3)
-            total.add(usage)
-            out += parse_rewrite(data, batch)
+            for attempt in (1, 2):      # a missing story or a stray letter is a fluke: one more try, then fail
+                data, usage = self._call(REWRITE_PROMPT, "Stories:\n\n" + format_for_rewrite(batch),
+                                         schema=REWRITE_SCHEMA, temperature=0.3)
+                total.add(usage)
+                try:
+                    out += parse_rewrite(data, batch)
+                    break
+                except LLMError as exc:
+                    if attempt == 2:
+                        raise
+                    log.warning("Arabic rewrite batch rejected, trying once more: %s", exc)
         log.info("Arabic rewrite: %d stories (%d in / %d out tokens) [%s]",
                  len(stories), total.input_tokens, total.output_tokens, self.label)
         return out, total
@@ -945,6 +971,8 @@ class Summarizer:
         title, text, topic = (str(data.get(k, "")).strip() for k in ("title", "text", "wikipedia_title"))
         if not (title and text and topic):
             raise LLMError("Arabic curiosity rewrite returned an incomplete item")
+        if _foreign_letters(title + text + topic):
+            raise LLMError("Arabic curiosity rewrite has letters from another script")
         return Curiosity(title, text, topic, lang="ar"), usage
 
 

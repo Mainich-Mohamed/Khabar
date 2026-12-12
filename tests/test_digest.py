@@ -396,3 +396,25 @@ def test_english_digest_is_unchanged_by_the_language_parameter():
     b = build_summary_digest(sections, TZ, lang="en")
     assert a.html == b.html and a.text == b.text
     assert '<html lang="en">' in a.html and "dir=" not in a.html.split("</head>")[1][:80]
+
+
+def test_arabic_update_cells_carry_their_own_direction():
+    """Clients drop dir on nested tables and reset text-align in them: each cell says right to left itself"""
+    html = build_update_digest([item("أ"), item("ب")], TZ, lang="ar").html
+    assert html.count('dir="rtl" align="right" style="direction:rtl;text-align:right;') == 4   # 2 items x 2 cells
+    english = build_update_digest([item("First"), item("Second")], TZ).html
+    assert "direction:rtl" not in english and 'align="right" style="direction' not in english
+
+
+def test_update_intro_for_a_count_without_its_own_line():
+    for lang, text in (("en", "New since this morning."), ("ar", "أخبار جديدة منذ الصباح.")):
+        html = build_update_digest([item(str(i)) for i in range(6)], TZ, lang=lang).html
+        assert text in html and "things since" not in html
+
+
+def test_arabic_update_label_is_a_word_of_its_own():
+    """Glued to the headline, the final «ث» of «تحديث» takes its joining form"""
+    ar = build_update_digest([item(st=update_story()), item("ب")], TZ, lang="ar").html
+    assert "تحديث</span> Ceasefire broken" in ar
+    en = build_update_digest([item(st=update_story()), item("B")], TZ).html
+    assert "Update</span>Ceasefire broken" in en                    # English unchanged: the margin is enough
